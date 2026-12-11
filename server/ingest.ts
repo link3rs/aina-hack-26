@@ -237,7 +237,7 @@ const MAX_GROUP_CHECKS = Number(process.env.MAX_GROUP_CHECKS ?? 14)
 // ───────────────────────── Pipeline
 export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number; translated?: number; rejected?: number; positives?: number }
 
-async function fetchFeed(url: string): Promise<Parsed[]> {
+export async function fetchFeed(url: string): Promise<Parsed[]> {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' }, signal: AbortSignal.timeout(15000) })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return parseFeed(await res.text())

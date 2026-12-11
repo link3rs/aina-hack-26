@@ -50,12 +50,10 @@ export const SOURCES: SourceSeed[] = [
   { name: 'Der Spiegel', domain: 'spiegel.de', feed_url: 'https://www.spiegel.de/ausland/index.rss', owner_group: 'Spiegel', language: 'de', scope: 'internacional' },
   { name: 'ANSA', domain: 'ansa.it', feed_url: 'https://www.ansa.it/sito/notizie/mondo/mondo_rss.xml', owner_group: 'ANSA', language: 'it', scope: 'internacional' },
   { name: 'la Repubblica', domain: 'repubblica.it', feed_url: 'https://www.repubblica.it/rss/esteri/rss2.0.xml', owner_group: 'GEDI', language: 'it', scope: 'internacional' },
-  // Premsa local i comarcal: és la que porta notícies situades arreu del territori
+  // Premsa local i comarcal: és la que porta notícies situades arreu del territori.
+  // El Vallenc, Revista Cambrils i Setmanari L'Ebre rebutgen els lectors automàtics identificats (HTTP 403): no s'hi llegeix.
   { name: 'Diari de Terrassa', domain: 'diarideterrassa.com', feed_url: 'https://www.diarideterrassa.com/feed/', owner_group: 'Diari de Terrassa', language: 'ca', scope: 'local' },
-  { name: 'El Vallenc', domain: 'elvallenc.cat', feed_url: 'https://www.elvallenc.cat/feed/', owner_group: 'El Vallenc', language: 'ca', scope: 'local' },
   { name: 'Pallars Digital', domain: 'pallarsdigital.cat', feed_url: 'https://www.pallarsdigital.cat/rss', owner_group: 'Pallars Digital', language: 'ca', scope: 'local' },
-  { name: 'Revista Cambrils', domain: 'revistacambrils.cat', feed_url: 'https://www.revistacambrils.cat/rss', owner_group: 'Revista Cambrils', language: 'ca', scope: 'local' },
-  { name: "Setmanari L'Ebre", domain: 'setmanarilebre.cat', feed_url: 'https://www.setmanarilebre.cat/rss', owner_group: "L'Ebre", language: 'ca', scope: 'local' },
   { name: 'Ebredigital', domain: 'ebredigital.cat', feed_url: 'https://www.ebredigital.cat/feed/', owner_group: 'Ebredigital', language: 'ca', scope: 'local' },
   { name: 'Tarragona Digital', domain: 'tarragonadigital.com', feed_url: 'https://www.tarragonadigital.com/rss', owner_group: 'Tarragona Digital', language: 'ca', scope: 'local' },
   { name: 'Reusdigital', domain: 'reusdigital.cat', feed_url: 'https://www.reusdigital.cat/rss', owner_group: 'Reusdigital', language: 'ca', scope: 'local' },
