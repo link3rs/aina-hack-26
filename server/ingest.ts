@@ -1,6 +1,6 @@
 import { XMLParser } from 'fast-xml-parser'
 import { db, env } from './db'
-import { ainaReady, chatJson, translate } from './aina'
+import { ainaReady, chatJson, decide, translate } from './aina'
 import { AGENCIES, CATEGORY_KEYWORDS, PLACES, SOURCES, type Place } from './catalog'
 import { pageImage, readArticle, resolveGoogleNews } from './search'
 
@@ -16,6 +16,7 @@ export async function pool<T>(items: T[], n: number, fn: (item: T) => Promise<vo
 }
 const MIN_INDEPENDENT = 3
 const SIM_THRESHOLD = Number(process.env.CLUSTER_THRESHOLD ?? 0.3)
+const COMPACT_AVG = Number(process.env.CLUSTER_AVG ?? 0.2)
 
 // ───────────────────────── Text
 const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', laquo: '«', raquo: '»', hellip: '…', middot: '·', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', ndash: '–', mdash: '—', euro: '€' }
@@ -163,7 +164,30 @@ function cosine(a: Vec, b: Vec) {
   return dot
 }
 
-function cluster(arts: Art[]): number[][] {
+/** Semblança mitjana de cada article amb la resta del grup (0–1). Un article que no hi pertany queda molt per sota. */
+export function cohesion(arts: { title: string; description: string | null }[]): number[] {
+  const vecs = vectorize(arts as Art[])
+  return arts.map((_, i) => arts.length < 2 ? 1 : vecs.reduce((sum, v, j) => (j === i ? sum : sum + cosine(vecs[i], v)), 0) / (arts.length - 1))
+}
+
+/** Parteix un grup enllaçat en cadena en subgrups compactes: un article només entra en un subgrup
+ *  si s'assembla prou a la MITJANA dels seus membres, no només a un d'ells. */
+function compact(group: number[], vecs: Vec[], titleSets: Set<string>[], avgMin: number): number[][] {
+  if (group.length < 3) return [group]
+  const subs: number[][] = []
+  for (const i of group) {
+    let best = -1, bestAvg = 0
+    subs.forEach((sub, k) => {
+      const avg = sub.reduce((s, j) => s + cosine(vecs[i], vecs[j]), 0) / sub.length
+      const shares = sub.some((j) => { let n = 0; for (const t of titleSets[i]) if (titleSets[j].has(t)) n++; return n >= 2 })
+      if (avg >= avgMin && (shares || avg >= 0.6) && avg > bestAvg) { best = k; bestAvg = avg }
+    })
+    if (best >= 0) subs[best].push(i); else subs.push([i])
+  }
+  return subs
+}
+
+export function cluster(arts: Art[], avgMin = COMPACT_AVG): number[][] {
   const vecs = vectorize(arts)
   const titleSets = arts.map((a) => new Set(stems(a.title)))
   const parent = arts.map((_, i) => i)
@@ -180,11 +204,38 @@ function cluster(arts: Art[]): number[][] {
   }
   const groups = new Map<number, number[]>()
   arts.forEach((_, i) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), i]) })
-  return [...groups.values()]
+  return avgMin <= 0 ? [...groups.values()] : [...groups.values()].flatMap((g) => compact(g, vecs, titleSets, avgMin))
 }
 
+const SAME = 'Mateix fet', OTHER = 'Fets diferents'
+const sameFact = (a: string, b: string) => decide(`Titular A: ${a}\nTitular B: ${b}`, 'Els dos titulars expliquen el mateix fet concret (mateixos protagonistes, mateix lloc i mateix moment)?', [SAME, OTHER])
+
+/** CatDecide confirma quins articles d'una notícia parlen del mateix fet que el seu titular de referència.
+ *  Un article només es descarta si el model diu «fets diferents» amb molta seguretat i dues vegades:
+ *  contra el titular de la notícia i contra un altre article que sí que hi pertany.
+ *  Retorna els índexs descartats; null si el model no ha pogut decidir res. */
+export async function outsiders(arts: { title: string }[], reference: string, sure = GROUP_SURE): Promise<number[] | null> {
+  if (!ainaReady() || !arts.length) return []
+  const first = await Promise.all(arts.map((a) => a.title.trim() === reference.trim() ? Promise.resolve({ choice: SAME, p: 1 }) : sameFact(reference, a.title)))
+  if (first.every((d) => !d)) return null
+  const inside = arts.filter((_, i) => first[i]?.choice === SAME).sort((a, b) => b.title.length - a.title.length)
+  const out: number[] = []
+  for (let i = 0; i < arts.length; i++) {
+    const d = first[i]
+    if (!d || d.choice !== OTHER || d.p < sure) continue
+    const second = inside.find((a) => a.title !== reference)
+    if (!second) { out.push(i); continue }
+    const d2 = await sameFact(second.title, arts[i].title)
+    if (d2 && d2.choice === OTHER && d2.p >= sure) out.push(i)
+  }
+  return out
+}
+const GROUP_SURE = Number(process.env.GROUP_SURE ?? 0.9)
+const GROUP_CHECK = process.env.GROUP_CHECK !== 'off'
+const MAX_GROUP_CHECKS = Number(process.env.MAX_GROUP_CHECKS ?? 6)
+
 // ───────────────────────── Pipeline
-export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number; translated?: number }
+export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number; translated?: number; rejected?: number }
 
 async function fetchFeed(url: string): Promise<Parsed[]> {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' }, signal: AbortSignal.timeout(15000) })
@@ -253,7 +304,7 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
       let translated = 0, failed = 0, lastError = ''
       await pool(picked, 4, async ({ source_id, lang, item }) => {
         const title = await translate(item.title, lang, 'ca')
-        if (!title) { failed++; return }
+        if (!title || title.trim().toLowerCase() === item.title.trim().toLowerCase()) { failed++; return }
         const description = item.description ? (await translate(item.description.slice(0, 400), lang, 'ca')) ?? '' : ''
         const { data, error } = await c.from('articles').upsert([{ ...item, source_id, title: title.slice(0, 300), title_original: item.title, description, content: '', origin_agency: detectAgency(item), language: lang }], { onConflict: 'url', ignoreDuplicates: true }).select('id')
         if (error) { failed++; lastError = error.message }
@@ -283,6 +334,14 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
       for (const r of data ?? []) mapped.set(r.article_id, r.event_id)
     }
 
+    // Articles que ALIA ja ha descartat d'una notícia: no s'hi tornen a afegir
+    const rejected = new Set<string>()
+    for (let i = 0; i < arts.length; i += 300) {
+      const { data } = await c.from('event_article_rejections').select('event_id,article_id').in('article_id', arts.slice(i, i + 300).map((a) => a.id))
+      for (const r of data ?? []) rejected.add(`${r.event_id}|${r.article_id}`)
+    }
+    const freshBy = new Map<string, Set<string>>()
+
     const touched = new Set<string>()
     for (const group of cluster(arts)) {
       if (group.length < 2) continue
@@ -290,10 +349,16 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
       const tally = new Map<string, number>()
       for (const m of members) { const e = mapped.get(m.id); if (e) tally.set(e, (tally.get(e) ?? 0) + 1) }
       let eventId = [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-      const fresh = members.filter((m) => !mapped.has(m.id))
-      if (!fresh.length) continue
+      let fresh = members.filter((m) => !mapped.has(m.id) && !(eventId && rejected.has(`${eventId}|${m.id}`)))
+      if (!fresh.length) {
+        // Articles que ALIA va separar d'aquesta notícia: si són dos o més, formen una notícia pròpia (que també es comprovarà)
+        const orphans = members.filter((m) => !mapped.has(m.id))
+        if (orphans.length < 2) continue
+        fresh = orphans; eventId = undefined as unknown as string
+      }
       if (!eventId) {
-        const lead = members.find((m) => m.language === 'ca') ?? members[0]
+        const pool0 = fresh.length === members.length ? members : fresh
+        const lead = pool0.find((m) => m.language === 'ca') ?? pool0[0]
         const { data: ev, error } = await c.from('events')
           .insert({ title: lead.title, first_seen_at: members[0].published_at, last_updated_at: members[members.length - 1].published_at })
           .select('id').single()
@@ -304,19 +369,50 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
       await c.from('event_articles').upsert(fresh.map((m) => ({ event_id: eventId, article_id: m.id })), { onConflict: 'article_id', ignoreDuplicates: true })
       for (const m of fresh) mapped.set(m.id, eventId)
       touched.add(eventId)
+      freshBy.set(eventId, new Set([...(freshBy.get(eventId) ?? []), ...fresh.map((m) => m.id)]))
     }
+    // Notícies pendents amb prou fonts que encara esperen la confirmació d'ALIA
+    const { data: waiting } = await c.from('events').select('id').eq('status', 'pending').gte('independent_sources', MIN_INDEPENDENT).is('grouping_checked_at', null).order('last_updated_at', { ascending: false }).limit(30)
+    if (GROUP_CHECK) for (const w of waiting ?? []) touched.add(w.id as string)
+    let checks = 0
 
     // 6, 11, 12. Classificació, geolocalització i publicació
     for (const eventId of touched) {
       const { data: ev } = await c.from('events').select('*').eq('id', eventId).single()
       const { data: links } = await c.from('event_articles').select('articles(*)').eq('event_id', eventId)
-      const members = ((links ?? []).map((l) => l.articles as unknown as Art)).filter(Boolean).sort((a, b) => a.published_at.localeCompare(b.published_at))
+      let members = ((links ?? []).map((l) => l.articles as unknown as Art)).filter(Boolean).sort((a, b) => a.published_at.localeCompare(b.published_at))
       if (!ev || !members.length) continue
-      const keys = new Set(members.map((m) => m.origin_agency ?? sourceById.get(m.source_id)?.owner_group ?? m.source_id))
+      const keysOf = (list: Art[]) => new Set(list.map((m) => m.origin_agency ?? sourceById.get(m.source_id)?.owner_group ?? m.source_id))
+
+      // 5b. Abans de publicar (o d'afegir fonts a una notícia publicada), ALIA confirma que els articles parlen del mateix fet
+      const freshIds = freshBy.get(eventId) ?? new Set<string>()
+      const wouldPublish = ev.status === 'pending' && keysOf(members).size >= MIN_INDEPENDENT
+      let hold = false, checked = false
+      if (GROUP_CHECK && ainaReady() && (wouldPublish || (ev.status === 'published' && freshIds.size))) {
+        if (checks >= MAX_GROUP_CHECKS) hold = true
+        else {
+          checks++
+          const cand = (wouldPublish ? members : members.filter((m) => freshIds.has(m.id))).slice(0, 14)
+          const out = await outsiders(cand, ev.title)
+          if (out === null) hold = true
+          else {
+            checked = true
+            const drop = out.map((i) => cand[i].id)
+            if (drop.length) {
+              await c.from('event_article_rejections').upsert(drop.map((article_id) => ({ event_id: eventId, article_id })), { onConflict: 'event_id,article_id', ignoreDuplicates: true })
+              await c.from('event_articles').delete().eq('event_id', eventId).in('article_id', drop)
+              members = members.filter((m) => !drop.includes(m.id))
+              stats.rejected = (stats.rejected ?? 0) + drop.length
+              if (!members.length) continue
+            }
+          }
+        }
+      }
+      const keys = keysOf(members)
       const blob = members.map((m) => `${m.title}. ${m.description ?? ''} ${m.tags.join(' ')}`).join(' ')
       const category = ev.category_slug ?? classify(blob, members.map((m) => m.title).join(' '))
       const withImage = members.find((m) => m.image_url && m.language === 'ca') ?? members.find((m) => m.image_url)
-      const publish = ev.status === 'pending' && keys.size >= MIN_INDEPENDENT
+      const publish = ev.status === 'pending' && keys.size >= MIN_INDEPENDENT && !hold
       const grew = members.length > ev.article_count
       await c.from('events').update({
         category_slug: category,
@@ -325,6 +421,7 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
         image_credit: ev.image_credit ?? (withImage ? sourceById.get(withImage.source_id)?.name ?? null : null),
         article_count: members.length,
         independent_sources: keys.size,
+        ...(checked ? { grouping_checked_at: new Date().toISOString() } : {}),
         last_updated_at: members[members.length - 1].published_at,
         ...(publish ? { status: 'published', published_at: new Date().toISOString() } : {}),
       }).eq('id', eventId)

@@ -148,6 +148,17 @@ export async function translate(text: string, from: string, to = 'ca'): Promise<
   } catch { return null }
 }
 
+/** Decisió amb CatDecide: tria una de les opcions i en dona la probabilitat (0–1). Null si no respon bé. */
+export async function decide(text: string, question: string, options: string[]): Promise<{ choice: string; p: number } | null> {
+  if (!ainaReady()) return null
+  try {
+    const out = await chat([{ role: 'user', content: `Text: ${text}\nPregunta: ${question}\nOpcions: ${options.join('; ')}` }], { model: env.models.catdecide, temperature: 0, maxTokens: 120 })
+    const m = out.match(/→\s*\*\*(.+?)\*\*\s*\(([\d.,]+)\s*%\)/)
+    const choice = m && options.find((o) => o.toLowerCase() === m[1].trim().toLowerCase())
+    return m && choice ? { choice, p: Number(m[2].replace(',', '.')) / 100 } : null
+  } catch { return null }
+}
+
 export async function transcribe(file: Blob, filename: string): Promise<string> {
   if (!ainaReady()) throw new Error('AINA_API_KEY no configurada')
   const started = Date.now()
