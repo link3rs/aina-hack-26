@@ -17,8 +17,9 @@ const get = (url: string, ms = 10000) => fetch(url, { headers: { 'User-Agent': U
 export async function searchNews(query: string, lang: 'ca' | 'es' = 'ca', limit = 6): Promise<Found[]> {
   try {
     const res = await get(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=${lang}&gl=ES&ceid=ES:${lang}`)
-    if (!res.ok) return []
+    if (!res.ok) { console.warn(`[search] Google News ${res.status} (${lang}) «${query.slice(0, 60)}»`); return [] }
     const items = xml.parse(await res.text())?.rss?.channel?.item
+    if (!items) console.warn(`[search] Google News sense resultats (${lang}) «${query.slice(0, 60)}» → ${res.url.slice(0, 80)}`)
     const list = (Array.isArray(items) ? items : items ? [items] : []) as Record<string, unknown>[]
     return list.slice(0, limit).map((it) => {
       const src = it.source as Record<string, string> | string | undefined
@@ -26,7 +27,7 @@ export async function searchNews(query: string, lang: 'ca' | 'es' = 'ca', limit 
       const title = stripHtml(String(it.title ?? '')).replace(new RegExp(`\\s+-\\s+${source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), '')
       return { url: String(it.link), title, source: source || 'Premsa', snippet: title, kind: 'web' as const, published_at: it.pubDate ? new Date(String(it.pubDate)).toISOString() : undefined }
     })
-  } catch { return [] }
+  } catch (e) { console.warn(`[search] Google News error: ${String((e as Error).message).slice(0, 80)}`); return [] }
 }
 
 /** Context enciclopèdic (Viquipèdia en català). */
@@ -198,4 +199,28 @@ export async function readImageText(buf: Uint8Array): Promise<string> {
   const worker = await createWorker(['cat', 'spa'], 1, { cachePath: tmpdir() })
   try { return (await worker.recognize(png)).data.text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim() }
   finally { await worker.terminate() }
+}
+
+/** Descripció d'una imatge amb Gemini (visió): text visible transcrit i què s'hi veu. Només per a fotos que envia l'usuari a l'Agent. */
+export const visionReady = () => !!process.env.GEMINI_API_KEY
+export async function describeImage(buf: Uint8Array): Promise<string> {
+  const sharp = (await import('sharp')).default
+  const jpg = await sharp(buf).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer()
+  const model = process.env.GEMINI_MODEL ?? 'gemini-3.1-flash'
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: 'POST', signal: AbortSignal.timeout(40000),
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY! },
+    body: JSON.stringify({
+      contents: [{ parts: [
+        { inline_data: { mime_type: 'image/jpeg', data: jpg.toString('base64') } },
+        { text: 'Descriu aquesta imatge en català perquè un verificador de notícies la pugui contrastar. Respon amb dues parts:\nTEXT VISIBLE: transcriu literalment tot el text que s\'hi llegeix (titulars, missatges, noms, dates, xifres, logotips). Si no n\'hi ha, escriu «cap».\nDESCRIPCIÓ: en tres o quatre frases, què s\'hi veu, quin tipus d\'imatge és (captura d\'una xarxa social, portada, fotografia, cartell, missatge de xat…) i quina afirmació comunica. No identifiquis ningú pel seu aspecte: anomena una persona només si el seu nom apareix escrit. No hi afegeixis opinions ni dades que no es vegin.' },
+      ] }],
+      generationConfig: { temperature: 0.1, maxOutputTokens: 900 },
+    }),
+  })
+  if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 200)}`)
+  const json = await res.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
+  const text = (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim()
+  if (!text) throw new Error('Gemini no ha retornat cap descripció')
+  return text
 }

@@ -22,6 +22,7 @@ const STARTERS: Starter[] = [
   { icon: 'mic', label: 'Digues-ho en veu alta', hint: 'Et transcric en català', run: 'voice' },
   { icon: 'link', label: 'Enganxa un enllaç', hint: 'Llegeixo la pàgina', run: 'link' },
 ]
+const TITLES: [string, string][] = [['Què has sentit', '?'], ['Amb què et puc ajudar', '?'], ['Contrasta qualsevol informació', '.']]
 const VERDICT_TEXT: Record<string, { title: string; body: string; alert: boolean }> = {
   'Cap font en parla': { title: 'Cap font ho publica', body: 'No he trobat cap mitjà ni cap font oficial que ho digui. Té l’aparença d’un rumor o d’una notícia falsa.', alert: true },
   'Les fonts ho confirmen': { title: 'Les fonts ho recullen', body: 'Hi ha mitjans que ho publiquen. Obre les fonts per comprovar-ho.', alert: false },
@@ -117,6 +118,15 @@ export default function Agent() {
 
   // La caixa creix fins a tres línies; després el text es desplaça per dins
   useEffect(() => { const el = box.current; if (!el) return; el.style.height = '0px'; el.style.height = `${Math.min(el.scrollHeight, 3 * 24 + 24)}px`; el.classList.toggle('composer-over', el.scrollHeight > 3 * 24 + 24) }, [text, recording])
+
+  // El títol de la pantalla buida va rotant entre les tres variants
+  const [title, setTitle] = useState(0)
+  const section = useStore((s) => s.section)
+  useEffect(() => {
+    if (messages.length || section !== 'agent') return
+    const t = setInterval(() => setTitle((i) => (i + 1) % TITLES.length), 4200)
+    return () => clearInterval(t)
+  }, [messages.length === 0, section])
 
   const patchLast = (fn: (m: Msg) => Msg) => setMessages((list) => list.map((m, i) => (i === list.length - 1 ? fn(m) : m)))
 
@@ -228,7 +238,13 @@ export default function Agent() {
         <div className="mx-auto max-w-2xl px-5 pb-64">
           {empty ? (
             <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={soft} className="pt-8 md:pt-16">
-              <h1 className="display text-[52px] md:text-[80px]">Què has sentit<span className="text-accent">?</span></h1>
+              <div className="flex min-h-[156px] items-end md:min-h-[240px]">
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.h1 key={title} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} transition={{ ...soft, duration: 0.3 }} className="display text-[52px] md:text-[80px]">
+                    {TITLES[title][0]}<span className="text-accent">{TITLES[title][1]}</span>
+                  </motion.h1>
+                </AnimatePresence>
+              </div>
               <p className="mt-4 text-[16px] leading-snug text-muted">T’ho contrasto amb fonts.</p>
               <div className="mt-8 grid grid-cols-2 gap-px border border-line bg-[var(--line)]">
                 {STARTERS.map((st) => (

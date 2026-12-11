@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { db, env, userDb, userFromToken } from './db'
 import { ainaReady, chatStream, decide, listModels, speak, transcribe, type ChatMessage } from './aina'
 import { investigate, runEventTallafocs, type TfEvent } from './tallafocs'
-import { SourceBook, imageTone, extractUrls, fetchPage, keywords, readImageText, searchIndexed, searchNews, searchWiki, type Source } from './search'
+import { SourceBook, imageTone, extractUrls, fetchPage, keywords, describeImage, readImageText, visionReady, searchIndexed, searchNews, searchWiki, type Source } from './search'
 
 const app = new Hono()
 
@@ -40,7 +40,7 @@ app.use('/api/*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
 })
 
-app.get('/api/health', (c) => c.json({ ok: true, aina: ainaReady(), models: env.models }))
+app.get('/api/health', (c) => c.json({ ok: true, aina: ainaReady(), vision: visionReady(), models: env.models }))
 
 app.get('/api/image-tone', async (c) => {
   const tone = await imageTone(c.req.query('u') ?? '')
@@ -259,7 +259,9 @@ app.post('/api/attachments', async (c) => {
     } else if (/\.(txt|md|csv|json|html?)$/.test(name) || file.type.startsWith('text/')) {
       text = new TextDecoder().decode(buf)
     } else if (image) {
-      text = await readImageText(buf)
+      // Amb clau de Gemini: descripció de la imatge. Sense clau (o si falla): només el text llegit amb OCR.
+      if (visionReady()) text = await describeImage(buf).catch((e) => { console.warn(`[vision] ${String((e as Error).message).slice(0, 200)}`); return '' })
+      if (!text) text = await readImageText(buf)
       if (text.replace(/\s/g, '').length < 12) return c.json({ error: 'No he trobat text llegible a la imatge. Prova amb una captura o una foto on es llegeixi bé el titular.' }, 422)
     } else return c.json({ error: 'Format no compatible. Formats admesos: imatges, PDF, DOCX, TXT, MD, CSV.' }, 415)
   } catch { return c.json({ error: image ? 'No s\'ha pogut llegir la imatge.' : 'No s\'ha pogut llegir el document.' }, 422) }
