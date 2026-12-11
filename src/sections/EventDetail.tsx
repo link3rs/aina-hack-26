@@ -21,6 +21,7 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
   const close = () => { stopListening(); set({ detail: null }) }
   const scroller = useRef<HTMLDivElement>(null)
   const [solid, setSolid] = useState(false)
+  const [showSources, setShowSources] = useState(focus === 'fonts')
   const image = event?.image_url ?? null
   // Barra superior: transparent sobre la foto, sòlida quan la foto ja ha passat
   useEffect(() => {
@@ -117,11 +118,18 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
                 <h3 className="display text-[30px]">Fonts<span className="text-accent">.</span></h3>
                 <p className="mt-2 text-[14px] text-muted">{event.independent_sources} fonts independents en {event.article_count} articles. Mitjans del mateix grup o agència compten com una.</p>
                 {!!data?.articles.length && (
-                  <div className="mt-4 flex flex-wrap gap-1.5">
-                    {[...new Map(data.articles.map((a) => [a.sources.domain, a.sources])).values()].map((s) => <SourceLogo key={s.domain} domain={s.domain} name={s.name} size={26} />)}
-                  </div>
+                  <button type="button" aria-expanded={showSources} aria-controls="fonts-llista" onClick={() => { haptic(); setShowSources(!showSources) }}
+                    className="mt-4 flex w-full items-center gap-3 border-y border-line py-3 text-left">
+                    <span className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                      {[...new Map(data.articles.map((a) => [a.sources.domain, a.sources])).values()].map((s) => <SourceLogo key={s.domain} domain={s.domain} name={s.name} size={26} />)}
+                    </span>
+                    <span className="label flex shrink-0 items-center gap-1.5">
+                      {showSources ? 'Amaga' : 'Mostra'}
+                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" className={cx('transition-transform duration-200', showSources && 'rotate-180')} aria-hidden><path d="M2 4.5 6 8.5l4-4" /></svg>
+                    </span>
+                  </button>
                 )}
-                <ul className="mt-4 border-t border-line">
+                <ul id="fonts-llista" hidden={!showSources && !isPending} className={cx(data?.articles.length ? '' : 'mt-4 border-t border-line')}>
                   {isPending && [0, 1, 2].map((i) => <li key={i} className="border-b border-line py-4"><Skeleton className="h-2.5 w-24" /><Skeleton className="mt-2.5 h-4 w-full" /></li>)}
                   {data?.articles.map((a) => (
                     <li key={a.id} className="border-b border-line">

@@ -20,8 +20,10 @@ const isDark = () => document.documentElement.dataset.theme === 'dark'
 /** Les notícies que comparteixen exactament el mateix punt (mateix municipi o territori) es reparteixen
  *  en espiral al voltant, perquè es vegin totes. La primera es queda al punt real. */
 function spread(list: FeedEvent[]) {
+  // L'ordre dins de cada punt és fix (per identificador): cada notícia surt sempre al mateix lloc,
+  // sigui quina sigui l'àrea visible o l'ordre en què arribin les dades.
   const seen = new Map<string, number>()
-  return list.map((e) => {
+  return [...list].sort((a, b) => (a.id < b.id ? -1 : 1)).map((e) => {
     const key = `${e.lng},${e.lat}`
     const i = seen.get(key) ?? 0
     seen.set(key, i + 1)
@@ -58,9 +60,11 @@ export default function MapView() {
   const el = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MlMap | null>(null)
   const eventsRef = useRef<FeedEvent[]>([])
+  const cache = useRef<{ key: string; byId: Map<string, FeedEvent> }>({ key: '', byId: new Map() })
   const me = useRef<Marker | null>(null)
   const [events, setEvents] = useState<FeedEvent[]>([])
   const [picked, setPicked] = useState<FeedEvent[]>([])
+  const [inView, setInView] = useState(0)
   const [hours, setHours] = useState(72)
   const [cat, setCat] = useState('')
   const [query, setQuery] = useState('')
@@ -76,9 +80,12 @@ export default function MapView() {
   const render = (list: FeedEvent[]) => {
     eventsRef.current = list
     setEvents(list)
+    const placed = spread(list)
+    const vb = mapRef.current?.getBounds()
+    setInView(vb ? placed.filter((p) => vb.contains([p.lng, p.lat])).length : list.length)
     ;(mapRef.current?.getSource('events') as GeoJSONSource | undefined)?.setData({
       type: 'FeatureCollection',
-      features: spread(list).map(({ e, lng, lat }) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] }, properties: { id: e.id, k: `${e.lng},${e.lat}`, espurnes: e.espurnes_count, approx: e.location_precision === 'pais' || e.location_precision === 'regio' } })),
+      features: placed.map(({ e, lng, lat }) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] }, properties: { id: e.id, k: `${e.lng},${e.lat}`, espurnes: e.espurnes_count, approx: e.location_precision === 'pais' || e.location_precision === 'regio' } })),
     })
   }
 
@@ -88,11 +95,19 @@ export default function MapView() {
     if (!map) return
     const b = map.getBounds()
     const { hours, cat } = filters.current
-    const { data } = await supabase.rpc('events_in_bbox', {
-      min_lng: Math.max(b.getWest(), -180), min_lat: Math.max(b.getSouth(), -85), max_lng: Math.min(b.getEast(), 180), max_lat: Math.min(b.getNorth(), 85),
+    const key = `${hours}|${cat}`
+    // Es demana una àrea més gran que la visible: els punts repartits al voltant d'un municipi
+    // es dibuixen una mica lluny de la seva coordenada real i no han de desaparèixer en acostar-s'hi.
+    const padX = (b.getEast() - b.getWest()) * 0.5 + 0.6, padY = (b.getNorth() - b.getSouth()) * 0.5 + 0.6
+    const { data, error } = await supabase.rpc('events_in_bbox', {
+      min_lng: Math.max(b.getWest() - padX, -180), min_lat: Math.max(b.getSouth() - padY, -85), max_lng: Math.min(b.getEast() + padX, 180), max_lat: Math.min(b.getNorth() + padY, 85),
       cats: cat ? [cat] : null, since: new Date(Date.now() - hours * 3600_000).toISOString(),
     })
-    render((data ?? []) as FeedEvent[])
+    if (error || key !== `${filters.current.hours}|${filters.current.cat}`) return
+    // Les notícies ja carregades es conserven: moure o ampliar el mapa només n'afegeix.
+    if (cache.current.key !== key) cache.current = { key, byId: new Map() }
+    for (const e of (data ?? []) as FeedEvent[]) cache.current.byId.set(e.id, e)
+    render([...cache.current.byId.values()])
   }
 
   useEffect(() => {
@@ -218,7 +233,7 @@ export default function MapView() {
         <AnimatePresence mode="wait">
           {picked.length === 0 ? (
             <motion.p key="count" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="label num inline-block bg-bg px-2.5 py-2">
-              {events.length} {events.length === 1 ? 'notícia' : 'notícies'} en aquesta àrea
+              {inView} {inView === 1 ? 'notícia' : 'notícies'} en aquesta àrea
             </motion.p>
           ) : (
             <motion.div key={picked.map((p) => p.id).join()} initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 30, opacity: 0 }} transition={soft} className="pointer-events-auto border border-line bg-bg">
