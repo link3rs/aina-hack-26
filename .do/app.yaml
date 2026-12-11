@@ -28,7 +28,7 @@ envs:
     type: SECRET
     scope: RUN_TIME
   - key: AINA_BASE_URL
-    value: https://api.helmcode.com/v1
+    value: https://hackathon-api.applied-intelligence.bsc.es/v1
     scope: RUN_TIME
 
 services:
