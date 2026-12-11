@@ -5,7 +5,7 @@ import { Readability } from '@mozilla/readability'
 import { db } from './db'
 import { stripHtml } from './ingest'
 
-const UA = 'Mozilla/5.0 (compatible; VeuDelPobleBot/0.1; +https://veu.link3rs.com)'
+const UA = 'Mozilla/5.0 (compatible; PuntIComaBot/0.1; +https://veu.link3rs.com)'
 const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text' })
 
 export type Source = { n: number; url: string; title: string; source: string; snippet: string; kind: 'article' | 'web' | 'wiki' | 'document'; published_at?: string }
@@ -42,7 +42,7 @@ export async function searchWiki(query: string, limit = 2): Promise<Found[]> {
   } catch { return [] }
 }
 
-/** Notícies ja indexades i contrastades per Veu del Poble. */
+/** Notícies ja indexades i contrastades per Punt i Coma. */
 export async function searchIndexed(query: string, limit = 5): Promise<Found[]> {
   try {
     const c = await db()
@@ -81,6 +81,22 @@ export async function fetchPage(raw: string): Promise<Found | null> {
     const body = (article?.textContent ?? stripHtml(html)).replace(/\s+/g, ' ').trim()
     if (body.length < 80) return null
     return { url: u.toString(), title: article?.title || u.hostname, source: article?.siteName || u.hostname.replace(/^www\./, ''), snippet: body.slice(0, 5000), kind: 'web' }
+  } catch { return null }
+}
+
+/** Imatge principal d'un article (og:image / twitter:image), llegida de la pàgina del mitjà. */
+export async function pageImage(raw: string): Promise<string | null> {
+  const u = isPublicUrl(raw)
+  if (!u || u.hostname.endsWith('google.com')) return null
+  try {
+    const res = await get(u.toString(), 9000)
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('html')) return null
+    const head = (await res.text()).slice(0, 200_000)
+    const m = head.match(/<meta[^>]+(?:property|name)=["'](?:og:image(?::secure_url)?|twitter:image(?::src)?)["'][^>]*content=["']([^"']+)["']/i)
+      ?? head.match(/<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image|twitter:image)["']/i)
+    if (!m) return null
+    const img = new URL(m[1].replace(/&amp;/g, '&'), res.url || u).toString()
+    return /^https:\/\//.test(img) && !/logo|favicon|default|placeholder/i.test(img) ? img : null
   } catch { return null }
 }
 

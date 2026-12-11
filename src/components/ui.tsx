@@ -192,7 +192,7 @@ export function Foc({ active, height = 120, progress = 0 }: { active: boolean; h
       const fg = getComputedStyle(canvas).color
       ctx.clearRect(0, 0, w, height)
       // Línia de contenció: baixa a mesura que avança la investigació
-      line += ((on ? 18 + pr * (height - 44) : height - 14) - line) * 0.06
+      line += ((on ? 18 + pr * (height - 44) : height) - line) * 0.06
       const spawn = on ? 3 : 0.35
       for (let i = 0; i < spawn; i++) if (Math.random() < spawn) parts.push({ x: Math.random() * w, y: height, vy: 0.6 + Math.random() * (on ? 2.2 : 0.8), vx: (Math.random() - 0.5) * 0.5, life: 1, size: Math.random() < 0.15 ? 4 : 2 })
       for (let i = parts.length - 1; i >= 0; i--) {
@@ -205,8 +205,7 @@ export function Foc({ active, height = 120, progress = 0 }: { active: boolean; h
         ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size)
       }
       ctx.globalAlpha = 1
-      ctx.fillStyle = fg
-      ctx.fillRect(0, Math.round(line), w, 1)
+      if (on) { ctx.fillStyle = fg; ctx.fillRect(0, Math.round(line), w, 1) }
       if (!still) raf = requestAnimationFrame(draw)
     }
     draw()

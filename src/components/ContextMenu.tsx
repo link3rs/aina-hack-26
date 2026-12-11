@@ -41,7 +41,7 @@ function Menu({ event, rect }: { event: FeedEvent; rect: DOMRect }) {
     ...(event.lat != null && event.lng != null ? [{ icon: 'mapa', label: 'Veure al mapa', run: act(() => s.set({ section: 'mapa', mapFocus: { lat: event.lat!, lng: event.lng!, id: event.id } })) }] : []),
     { icon: 'listen', label: 'Escolta la notícia', run: act(() => { void listen(`${event.title}. ${event.summary ?? ''}`) }) },
     { icon: 'share', label: 'Comparteix', sep: true, run: act(() => { void share(event.title, eventUrl(event.id)) }) },
-    { icon: 'link', label: 'Copia l’enllaç', run: act(() => { void navigator.clipboard.writeText(eventUrl(event.id)).then(() => s.toast('Enllaç copiat')) }) },
+    { icon: 'link', label: 'Copia l’enllaç', run: act(() => { void navigator.clipboard.writeText(eventUrl(event.id)).then(() => s.toast('Enllaç copiat'), () => s.toast('No s’ha pogut copiar l’enllaç')) }) },
     { icon: 'plus', label: 'Mostra més contingut similar', sep: true, run: act(() => like('moreLike')) },
     { icon: 'minus', label: 'Mostra menys contingut similar', run: act(() => like('lessLike')) },
     { icon: 'hide', label: 'Oculta la notícia', run: act(() => hideEvent(event.id)) },

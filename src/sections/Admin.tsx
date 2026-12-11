@@ -41,7 +41,7 @@ export default function Admin() {
     <div className="scroll h-full">
       <div className="mx-auto max-w-6xl p-5">
         <header className="flex flex-wrap items-end justify-between gap-4 border-b border-fg pb-4">
-          <h1 className="display text-[34px]">Veu del Poble / Admin<span className="text-accent">.</span></h1>
+          <h1 className="display text-[34px]">Punt i Coma / Admin<span className="text-accent">.</span></h1>
           <div className="flex items-center gap-4"><a href="/" className="label underline">Aplicació</a><button className="label underline" onClick={() => supabase.auth.signOut()}>Surt</button></div>
         </header>
         <nav className="flex gap-5 overflow-x-auto border-b border-line">

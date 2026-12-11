@@ -20,7 +20,7 @@ const isDark = () => document.documentElement.dataset.theme === 'dark'
 function install(map: MlMap) {
   if (map.getSource('events')) return
   const ink = INK[isDark() ? 'dark' : 'light']
-  map.addSource('events', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterRadius: 44, clusterMaxZoom: 13 })
+  map.addSource('events', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterRadius: 40, clusterMaxZoom: 17 })
   map.addLayer({ id: 'clusters', type: 'circle', source: 'events', filter: ['has', 'point_count'], paint: {
     'circle-color': ink.fg, 'circle-radius': ['step', ['get', 'point_count'], 15, 5, 20, 15, 26], 'circle-stroke-width': 2, 'circle-stroke-color': ink.bg,
   } })
@@ -186,13 +186,16 @@ export default function MapView() {
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cerca una ubicació" enterKeyHint="search" className="h-full min-w-0 flex-1 bg-transparent px-3 text-[16px] outline-none placeholder:text-muted" />
           <IconButton icon="locate" label="Notícies a prop meu" onClick={locate} className="h-12 w-12 border-l border-line" />
         </form>
-        <div className="scroll pointer-events-auto mt-2 flex gap-2 overflow-x-auto">
-          <div className="flex shrink-0 border border-line bg-bg">
-            {PERIODS.map(([h, label]) => <button key={h} onClick={() => { haptic(); setHours(h) }} className={cx('label h-9 px-3', hours === h ? 'bg-fg text-bg' : '')}>{label}</button>)}
+        <div className="pointer-events-auto mt-2 flex gap-2">
+          <div className="flex h-10 shrink-0 border border-line bg-bg">
+            {PERIODS.map(([h, label]) => <button key={h} onClick={() => { haptic(); setHours(h) }} aria-pressed={hours === h} className={cx('label h-full whitespace-nowrap px-3', hours === h ? 'bg-fg text-bg' : '')}>{label}</button>)}
           </div>
-          <select value={cat} onChange={(e) => setCat(e.target.value)} aria-label="Tema" className="label h-[38px] shrink-0 border border-line bg-bg px-2.5">
-            <option value="">Tots els temes</option>{CATEGORIES.map(([s, n]) => <option key={s} value={s}>{n}</option>)}
-          </select>
+          <label className="relative block h-10 min-w-0 flex-1 border border-line bg-bg">
+            <select value={cat} onChange={(e) => { haptic(); setCat(e.target.value) }} aria-label="Tema" className="label h-full w-full appearance-none truncate bg-transparent pl-3 pr-9 outline-none">
+              <option value="">Tots els temes</option>{CATEGORIES.map(([s, n]) => <option key={s} value={s}>{n}</option>)}
+            </select>
+            <svg aria-hidden viewBox="0 0 12 12" className="pointer-events-none absolute right-3 top-1/2 h-3 w-3 -translate-y-1/2" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M2 4.5 6 8.5l4-4" /></svg>
+          </label>
         </div>
       </div>
 

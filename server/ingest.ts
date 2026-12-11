@@ -2,8 +2,9 @@ import { XMLParser } from 'fast-xml-parser'
 import { db, env } from './db'
 import { ainaReady, chatJson, translate } from './aina'
 import { AGENCIES, CATEGORY_KEYWORDS, PLACES, SOURCES, type Place } from './catalog'
+import { pageImage } from './search'
 
-export const UA = 'Mozilla/5.0 (compatible; VeuDelPobleBot/0.1; +https://veu.link3rs.com)'
+export const UA = 'Mozilla/5.0 (compatible; PuntIComaBot/0.1; +https://veu.link3rs.com)'
 const WINDOW_H = 72
 const PIPELINE_CONCURRENCY = Number(process.env.PIPELINE_CONCURRENCY ?? 4)
 
@@ -182,7 +183,7 @@ function cluster(arts: Art[]): number[][] {
 }
 
 // ───────────────────────── Pipeline
-export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number }
+export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number }
 
 async function fetchFeed(url: string): Promise<Parsed[]> {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' }, signal: AbortSignal.timeout(15000) })
@@ -303,6 +304,9 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
     // 11. Ubicació precisa: la decideix ALIA; Nominatim només converteix el nom en coordenades
     if (o.enrich !== false) stats.located = await locateEvents(10)
 
+    // 12. Fotos: si el feed no en portava, es llegeix la imatge principal de la pàgina de l'article
+    if (o.enrich !== false) stats.images = await fillImages(12)
+
     await c.from('ingestion_jobs').update({ status: 'ok', stats, finished_at: new Date().toISOString() }).eq('id', job?.id)
     return stats
   } catch (e) {
@@ -320,6 +324,27 @@ export async function notifySavers(eventId: string, pref: string, title: string,
 const CATS = Object.keys(CATEGORY_KEYWORDS)
 
 /** Genera titular neutral i resum multi-font amb ALIA. */
+/** Notícies publicades sense foto: es prova la imatge principal dels seus articles (enllaços directes al mitjà). */
+export async function fillImages(limit: number, concurrency = PIPELINE_CONCURRENCY): Promise<number> {
+  const c = await db()
+  const { data: events } = await c.from('events').select('id').eq('status', 'published').is('image_url', null).order('last_updated_at', { ascending: false }).limit(limit * 3)
+  let done = 0
+  await pool(events ?? [], concurrency, async (ev) => {
+    if (done >= limit) return
+    const { data: links } = await c.from('event_articles').select('articles(url,language,sources(name))').eq('event_id', ev.id).limit(12)
+    const arts = (links ?? []).map((l) => l.articles as unknown as { url: string; language: string; sources: { name: string } | null })
+      .filter((a) => a?.url && !a.url.includes('news.google.com')).sort((a, b) => Number(b.language === 'ca') - Number(a.language === 'ca')).slice(0, 3)
+    for (const a of arts) {
+      const img = await pageImage(a.url)
+      if (!img) continue
+      await c.from('events').update({ image_url: img, image_credit: a.sources?.name ?? null }).eq('id', ev.id).is('image_url', null)
+      done++
+      return
+    }
+  })
+  return done
+}
+
 export async function enrichEvents(limit: number, concurrency = PIPELINE_CONCURRENCY): Promise<number> {
   const c = await db()
   const { data: events } = await c.from('events').select('id,title,category_slug')
@@ -335,7 +360,7 @@ export async function enrichEvents(limit: number, concurrency = PIPELINE_CONCURR
     try {
       const corpus = arts.slice(0, 8).map((a, i) => `[${i + 1}] ${a.sources?.name}: ${a.title}. ${a.description ?? ''}`).join('\n')
       const out = await chatJson<{ titular?: string; resum?: string; categoria?: string }>([
-        { role: 'system', content: 'Ets l\'editor de Veu del Poble, un servei català de contrast informatiu. Escrius en català, amb to neutral i sense opinions. Només fas servir fets presents a les fonts proporcionades. Si les fonts discrepen, ho dius explícitament sense resoldre-ho.' },
+        { role: 'system', content: 'Ets l\'editor de Punt i Coma, un servei català de contrast informatiu. Escrius en català, amb to neutral i sense opinions. Només fas servir fets presents a les fonts proporcionades. Si les fonts discrepen, ho dius explícitament sense resoldre-ho.' },
         { role: 'user', content: `Fonts sobre un mateix esdeveniment:\n${corpus}\n\nRetorna NOMÉS un JSON amb aquesta forma:\n{"titular": "titular informatiu i neutral, màxim 90 caràcters", "resum": "resum de 2 frases curtes, màxim 45 paraules, basat en les fonts", "categoria": "una de: ${CATS.join(', ')}"}` },
       ], { model: env.models.alia, maxTokens: 500 })
       if (!out?.resum) return

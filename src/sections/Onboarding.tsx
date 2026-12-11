@@ -55,7 +55,7 @@ export default function Onboarding() {
 
   const steps = [
     <div key="0">
-      <p className="label text-accent">Veu del Poble</p>
+      <p className="label">Punt i Coma<span className="text-accent"> ;</span></p>
       <h1 className="display mt-4 text-[56px] md:text-[84px]">La informació, a prova de foc<span className="text-accent">.</span></h1>
       <p className="mt-6 max-w-[40ch] text-[17px] leading-snug text-muted">Notícies agrupades per esdeveniment, publicades per un mínim de tres fonts independents i contrastades amb els models AINA.</p>
       <ul className="mt-8 space-y-3 text-[15px]">

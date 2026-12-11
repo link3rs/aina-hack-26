@@ -18,16 +18,14 @@ export type TfEvent =
 export type Emit = (e: TfEvent) => void
 export type Investigation = { claims: Claim[]; espurnes: Espurna[]; sources: Source[]; conclusion: string; steps: TfEvent[] }
 
-const SYSTEM = `Ets Tallafocs, el sistema de verificació de Veu del Poble. Treballes en català, amb rigor i sense opinions.
+const SYSTEM = `Ets Tallafocs, el sistema de verificació de Punt i Coma. Treballes en català, amb rigor i sense opinions.
 Regles: només pots basar-te en les fonts numerades que se't donen. No inventis dades, citacions ni fonts. Si l'evidència no és suficient, digues-ho: "no confirmada" no vol dir "falsa". Distingeix fets d'opinions.`
 
 const VERDICTS: Verdict[] = ['confirmada', 'refutada', 'no_confirmada', 'discrepancia', 'descontextualitzada', 'opinio']
 const TO_ESPURNA: Partial<Record<Verdict, Pick<Espurna, 'kind' | 'nature'>>> = {
   refutada: { kind: 'refutada', nature: 'fals' },
-  no_confirmada: { kind: 'sense_evidencia', nature: 'no_confirmat' },
   discrepancia: { kind: 'contradiccio', nature: 'discrepancia' },
   descontextualitzada: { kind: 'descontextualitzada', nature: 'discrepancia' },
-  opinio: { kind: 'sense_evidencia', nature: 'opinio' },
 }
 const EXTRA_KINDS = ['titular', 'omissio', 'dada_incorrecta', 'contradiccio', 'descontextualitzada']
 
@@ -52,9 +50,9 @@ export async function investigate(subject: string, corpus: SourceBook, emit: Emi
   send({ type: 'step', id: 'claims', label: 'Extraient afirmacions verificables', status: 'running' })
   const raw = await chatJson<{ afirmacions?: string[] }>([
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: `Text a verificar:\n${subject.slice(0, 2500)}\n\nFonts inicials:\n${fmt(corpus.list.slice(0, 8))}\n\nExtreu entre 2 i 5 afirmacions factuals concretes i comprovables (xifres, fets, declaracions atribuïdes, dates). No incloguis opinions ni valoracions.\nRetorna NOMÉS JSON: {"afirmacions": ["..."]}` },
+    { role: 'user', content: `Text a verificar:\n${subject.slice(0, 2500)}\n\nFonts inicials:\n${fmt(corpus.list.slice(0, 8))}\n\nExtreu entre 2 i 4 afirmacions factuals concretes i comprovables (xifres, fets, declaracions atribuïdes, dates), les més importants de la notícia. No incloguis opinions, valoracions ni detalls secundaris o obvis.\nRetorna NOMÉS JSON: {"afirmacions": ["..."]}` },
   ], { ...opts, maxTokens: 500 })
-  const claims: Claim[] = (raw?.afirmacions ?? []).filter((t) => typeof t === 'string' && t.trim()).slice(0, 5).map((text, i) => ({ i: i + 1, text: text.trim() }))
+  const claims: Claim[] = (raw?.afirmacions ?? []).filter((t) => typeof t === 'string' && t.trim()).slice(0, 4).map((text, i) => ({ i: i + 1, text: text.trim() }))
   if (!claims.length) throw new Error('No s\'han pogut extreure afirmacions verificables d\'aquest contingut.')
   claims.forEach((claim) => send({ type: 'claim', claim }))
   send({ type: 'step', id: 'claims', label: 'Afirmacions extretes', status: 'done', detail: `${claims.length} afirmacions` })
@@ -78,7 +76,7 @@ export async function investigate(subject: string, corpus: SourceBook, emit: Emi
     const valid = new Set(pool.map((s) => s.n))
     const out = await chatJson<{ veredicte?: string; explicacio?: string; evidencies?: unknown }>([
       { role: 'system', content: SYSTEM },
-      { role: 'user', content: `Afirmació: "${claim.text}"\n\nFonts disponibles:\n${fmt(pool)}\n\nContrasta l'afirmació NOMÉS amb aquestes fonts. Veredictes possibles:\n- confirmada: diverses fonts independents la sostenen\n- refutada: les fonts la contradiuen amb evidència\n- no_confirmada: no hi ha evidència suficient\n- discrepancia: les fonts donen versions o xifres diferents\n- descontextualitzada: és certa però li falta context essencial\n- opinio: és una valoració, no un fet comprovable\n\nRetorna NOMÉS JSON: {"veredicte": "...", "explicacio": "2-3 frases que citin les fonts amb [n]", "evidencies": [{"font": n, "posicio": "suport|contradiu|context", "cita": "fragment literal breu de la font"}]}` },
+      { role: 'user', content: `Afirmació: "${claim.text}"\n\nFonts disponibles:\n${fmt(pool)}\n\nContrasta l'afirmació NOMÉS amb aquestes fonts. Les fonts són mitjans que cobreixen el fet: els seus titulars i textos compten com a evidència. Veredictes possibles:\n- confirmada: dues o més fonts de mitjans diferents la sostenen (encara que sigui amb altres paraules) i cap la contradiu\n- refutada: les fonts la contradiuen amb evidència\n- no_confirmada: només la sosté una font, o cap\n- discrepancia: les fonts donen versions o xifres diferents\n- descontextualitzada: és certa però li falta context essencial\n- opinio: és una valoració, no un fet comprovable\n\nRetorna NOMÉS JSON: {"veredicte": "...", "explicacio": "2-3 frases que citin les fonts amb [n]", "evidencies": [{"font": n, "posicio": "suport|contradiu|context", "cita": "fragment literal breu de la font"}]}` },
     ], { ...opts, maxTokens: 700 })
     claim.verdict = VERDICTS.includes(out?.veredicte as Verdict) ? (out!.veredicte as Verdict) : 'no_confirmada'
     claim.explanation = out?.explicacio?.trim() || 'El model no ha pogut contrastar aquesta afirmació amb les fonts disponibles.'
@@ -103,7 +101,7 @@ export async function investigate(subject: string, corpus: SourceBook, emit: Emi
   espurnes.sort((a, b) => (a.claim ?? 0) - (b.claim ?? 0))
   send({ type: 'step', id: 'contrast', label: 'Evidències contrastades', status: 'done' })
   const extra = await extraP
-  for (const e of (extra?.espurnes ?? []).slice(0, 3)) {
+  for (const e of (extra?.espurnes ?? []).slice(0, 2)) {
     if (!e.afirmacio || !e.explicacio || !EXTRA_KINDS.includes(e.tipus ?? '')) continue
     const evidence = cleanEvidence(e.evidencies, valid)
     if (!evidence.length) continue // sense evidència enllaçada no és una Espurna
@@ -167,8 +165,8 @@ export async function runEventTallafocs(eventId: string, trigger: string, emit: 
     }
     if (evidence.length) await c.from('evidence').insert(evidence)
 
-    const allConfirmed = r.claims.every((cl) => cl.verdict === 'confirmada')
-    const status = r.espurnes.length ? 'amb_espurnes' : allConfirmed ? 'sense_espurnes' : 'no_concloent'
+    const confirmed = r.claims.filter((cl) => cl.verdict === 'confirmada').length
+    const status = r.espurnes.length ? 'amb_espurnes' : confirmed * 2 >= r.claims.length ? 'sense_espurnes' : 'no_concloent'
     await c.from('tallafocs').update({ status: 'completat', conclusion: r.conclusion, steps: r.steps, sources_consulted: r.sources, completed_at: new Date().toISOString() }).eq('id', tf.id)
     await c.from('events').update({ verification_status: status, espurnes_count: r.espurnes.length, tallafocs_version: version }).eq('id', eventId)
     await c.from('revisions').insert({ event_id: eventId, kind: 'verificacio', note: `Tallafocs v${version}: ${r.claims.length} afirmacions contrastades amb ${r.sources.length} fonts, ${r.espurnes.length} Espurnes.` })

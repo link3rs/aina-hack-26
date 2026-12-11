@@ -32,7 +32,7 @@ function MainMenu() {
         <Row icon="flag" label="Informa d’un error" onClick={() => useStore.getState().needAuth() && set({ panel: null, report: { kind: 'app', label: 'Problema amb l’aplicació' } })} />
         {isAdmin && <Row icon="out" label="Panell d’administració" onClick={() => { location.href = '/admin' }} />}
       </div>
-      <p className="label mt-8 text-muted">Veu del Poble / Models AINA · BSC</p>
+      <p className="label mt-8 text-muted">Punt i Coma / Models AINA · BSC</p>
     </div>
   )
 }
@@ -319,7 +319,7 @@ function Perfil() {
           <button className="label self-start py-2 text-accent underline underline-offset-4" onClick={remove}>Elimina el compte</button>
         </div>
       )}
-      <p className="label mt-10 text-muted">Veu del Poble / Models AINA · BSC</p>
+      <p className="label mt-10 text-muted">Punt i Coma / Models AINA · BSC</p>
     </div>
   )
 }

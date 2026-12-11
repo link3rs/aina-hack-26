@@ -1,4 +1,4 @@
-# Veu del Poble
+# Punt i Coma
 
 **La informació, a prova de foc.** PWA de descobriment, verificació i investigació de notícies en català.
 

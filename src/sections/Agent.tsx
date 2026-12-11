@@ -268,7 +268,7 @@ export default function Agent() {
                   {!m.streaming && (m.content || m.error) && (
                     <div className="-ml-2.5 mt-2 flex items-center">
                       <IconButton icon="copy" size={17} label="Copia" onClick={() => navigator.clipboard.writeText(m.content).then(() => toast('Resposta copiada'))} />
-                      <IconButton icon="share" size={17} label="Comparteix" onClick={() => share('Veu del Poble', location.origin).then(() => navigator.clipboard?.writeText(m.content).catch(() => {}))} />
+                      <IconButton icon="share" size={17} label="Comparteix" onClick={() => share('Punt i Coma', location.origin).then(() => navigator.clipboard?.writeText(m.content).catch(() => {}))} />
                       <IconButton icon={speaking === i ? 'stop' : 'listen'} size={17} label={speaking === i ? 'Atura' : 'Escolta'} active={speaking === i} fill={false}
                         onClick={() => { if (speaking === i) { stopListening(); setSpeaking(null) } else { setSpeaking(i); void listen(m.content.replace(/\[\d+\]/g, ''), () => setSpeaking(null)).then((ok) => !ok && setSpeaking(null)) } }} />
                       {i === messages.length - 1 && <IconButton icon="redo" size={17} label="Regenera" onClick={regenerate} />}

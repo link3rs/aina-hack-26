@@ -194,7 +194,7 @@ function TallafocsSection({ event, data }: { event: FeedEvent; data: ReturnType<
   const showLive = running || (!!live.steps.length && !tf)
   const claims = tf?.claims ?? []
   const count = (v: string) => claims.filter((c) => c.verdict === v).length
-  const stats: [string, number, boolean?][] = tf ? [['Afirmacions', claims.length], ['Confirmades', count('confirmada')], ['Espurnes', tf.espurnes.length, tf.espurnes.length > 0], ['Fonts', tf.sources_consulted.length]] : []
+  const stats: [string, number, boolean?][] = tf ? [['Afirmacions', claims.length], [count('confirmada') === 1 ? 'Confirmada' : 'Confirmades', count('confirmada')], [tf.espurnes.length === 1 ? 'Espurna' : 'Espurnes', tf.espurnes.length, tf.espurnes.length > 0], ['Fonts', tf.sources_consulted.length]] : []
   const tone = (v?: string) => (v === 'confirmada' ? 'var(--fg)' : v === 'refutada' ? 'var(--accent)' : 'var(--muted)')
   return (
     <section id="tallafocs" className="scroll-mt-16 border border-fg">

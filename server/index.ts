@@ -36,7 +36,7 @@ app.use('/api/*', async (c, next) => {
 app.get('/api/health', (c) => c.json({ ok: true, aina: ainaReady(), models: env.models }))
 
 // ───────────────────────── Agent
-const AGENT_SYSTEM = `Ets l'Agent de Veu del Poble, un assistent d'investigació de l'actualitat. Respons sempre en català, de manera clara i concisa.
+const AGENT_SYSTEM = `Ets l'Agent de Punt i Coma, un assistent d'investigació de l'actualitat. Respons sempre en català, de manera clara i concisa.
 Regles:
 - Basa't en les fonts numerades que se't proporcionen i cita-les amb [n] just després de cada dada.
 - Si les fonts no permeten respondre, digues-ho obertament. No inventis fets, xifres, citacions ni enllaços.
@@ -243,9 +243,9 @@ app.get('/assets/*', (c) => c.text('No trobat', 404))
 app.get('*', async (c) => {
   c.header('Cache-Control', 'no-cache')
   try { return c.html(await readFile('./dist/index.html', 'utf8')) }
-  catch { return c.text('Veu del Poble API. El frontend no està compilat (npm run build).', 200) }
+  catch { return c.text('Punt i Coma API. El frontend no està compilat (npm run build).', 200) }
 })
 
 serve({ fetch: app.fetch, port: env.port, hostname: '0.0.0.0' }, (info) => {
-  console.log(`[api] Veu del Poble escoltant a :${info.port} · AINA ${ainaReady() ? 'configurada' : 'SENSE CLAU'}`)
+  console.log(`[api] Punt i Coma escoltant a :${info.port} · AINA ${ainaReady() ? 'configurada' : 'SENSE CLAU'}`)
 })

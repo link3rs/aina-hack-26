@@ -1,6 +1,6 @@
 // Service worker: fa l'app instal·lable i dona un shell fora de línia.
 // La pàgina sempre es demana a la xarxa (mai des de la memòria cau HTTP) perquè les versions noves arribin de seguida.
-const CACHE = 'vdp-shell-v3'
+const CACHE = 'vdp-shell-v4'
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.add(new Request('/', { cache: 'reload' }))).then(() => self.skipWaiting())) })
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()))

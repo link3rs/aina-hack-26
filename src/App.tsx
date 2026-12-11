@@ -137,8 +137,8 @@ export default function App() {
       <div className="flex h-full flex-col">
         <header className="pt-safe z-20 shrink-0 bg-bg">
           <div className="mx-auto flex h-[52px] max-w-6xl items-center justify-between pl-5 pr-2.5">
-            <button className="flex items-baseline gap-1.5 text-[19px] font-bold tracking-[-0.04em]" onClick={() => go('noticies')} aria-label="Veu del Poble, inici">
-              Veu del Poble<span className="h-2 w-2 bg-accent" />
+            <button className="flex items-baseline gap-1.5 text-[19px] font-bold tracking-[-0.04em]" onClick={() => go('noticies')} aria-label="Punt i Coma, inici">
+              Punt i Coma<span className="text-accent">;</span>
             </button>
             {nav('hidden h-[52px] md:flex', 'nav-top')}
             <div className="flex items-center">
