@@ -213,7 +213,7 @@ export async function describeImage(buf: Uint8Array): Promise<string> {
     body: JSON.stringify({
       contents: [{ parts: [
         { inline_data: { mime_type: 'image/jpeg', data: jpg.toString('base64') } },
-        { text: 'Descriu aquesta imatge en català perquè un verificador de notícies la pugui contrastar. Respon amb dues parts:\nTEXT VISIBLE: transcriu literalment tot el text que s\'hi llegeix (titulars, missatges, noms, dates, xifres, logotips). Si no n\'hi ha, escriu «cap».\nDESCRIPCIÓ: en tres o quatre frases, què s\'hi veu, quin tipus d\'imatge és (captura d\'una xarxa social, portada, fotografia, cartell, missatge de xat…) i quina afirmació comunica. No identifiquis ningú pel seu aspecte: anomena una persona només si el seu nom apareix escrit. No hi afegeixis opinions ni dades que no es vegin.' },
+        { text: 'Descriu aquesta imatge en català perquè un verificador de notícies la pugui contrastar. Respon només amb aquestes dues parts, sense cap frase d\'entrada:\nTEXT VISIBLE: transcriu literalment tot el text que s\'hi llegeix (titulars, missatges, noms, dates, xifres, logotips). Si no n\'hi ha, escriu «cap».\nDESCRIPCIÓ: en tres o quatre frases, què s\'hi veu, quin tipus d\'imatge és (captura d\'una xarxa social, portada, fotografia, cartell, missatge de xat…) i quina afirmació comunica. No identifiquis ningú pel seu aspecte: anomena una persona només si el seu nom apareix escrit. No hi afegeixis opinions ni dades que no es vegin.' },
       ] }],
       generationConfig: { temperature: 0.1, maxOutputTokens: 900 },
     }),
@@ -222,5 +222,7 @@ export async function describeImage(buf: Uint8Array): Promise<string> {
   const json = await res.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] }
   const text = (json.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim()
   if (!text) throw new Error('Gemini no ha retornat cap descripció')
-  return text
+  // Sense la frase d'entrada ni les negretes: només les dues parts
+  const at = text.search(/TEXT VISIBLE/i)
+  return (at > 0 ? text.slice(at) : text).replace(/\*\*/g, '').trim()
 }

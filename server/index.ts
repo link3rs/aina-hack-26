@@ -128,7 +128,14 @@ app.post('/api/agent', async (c) => {
         subject += `\n\nText dels adjunts:\n${inline.map((a) => `${a.filename}: ${a.text.slice(0, 2000)}`).join('\n')}`
       }
       // CatDecide: és una pregunta o una afirmació que cal contrastar?
-      const claimText = inline.length && message.length < 60 ? `${message} ${inline[0].text.slice(0, 400)}` : message
+      // D'una foto descrita, l'afirmació és el text que s'hi llegeix (o, si no n'hi ha, la descripció)
+      const fromImage = (t: string) => {
+        const visible = t.match(/TEXT VISIBLE:?\s*([\s\S]*?)(?:\n\s*DESCRIPCIÓ|$)/i)?.[1]?.replace(/\s+/g, ' ').trim() ?? ''
+        const described = t.match(/DESCRIPCIÓ:?\s*([\s\S]*)$/i)?.[1]?.replace(/\s+/g, ' ').trim() ?? ''
+        return visible && !/^«?cap»?\.?$/i.test(visible) ? visible : described || t
+      }
+      const vague = message.length < 60
+      const claimText = inline.length && vague ? fromImage(inline[0].text).slice(0, 400) : message
       const intent = ainaReady() && !body.eventId ? await decide(claimText.slice(0, 600), 'Què fa aquest missatge?', ['Fa una pregunta', 'Afirma un fet o un rumor que cal contrastar']) : null
       const rumor = intent?.choice.startsWith('Afirma') === true && intent.p >= 0.6
       // Sense la fórmula d'entrada («he vist que», «diuen que»…), que només embruta la cerca
