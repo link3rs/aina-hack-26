@@ -206,7 +206,7 @@ export const visionReady = () => !!process.env.GEMINI_API_KEY
 export async function describeImage(buf: Uint8Array): Promise<string> {
   const sharp = (await import('sharp')).default
   const jpg = await sharp(buf).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer()
-  const model = process.env.GEMINI_MODEL ?? 'gemini-3.1-flash'
+  const model = process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST', signal: AbortSignal.timeout(40000),
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY! },

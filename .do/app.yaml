@@ -24,6 +24,12 @@ envs:
   - key: BACKEND_PASSWORD
     type: SECRET
     scope: RUN_TIME
+  - key: GEMINI_API_KEY
+    scope: RUN_TIME
+    type: SECRET
+  - key: GEMINI_MODEL
+    scope: RUN_TIME
+    value: gemini-3.1-flash-lite
   - key: AINA_API_KEY
     type: SECRET
     scope: RUN_TIME
