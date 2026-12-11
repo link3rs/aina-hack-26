@@ -228,9 +228,13 @@ app.get('/api/admin/status', async (c) => {
 app.all('/api/*', (c) => c.json({ error: 'No trobat' }, 404))
 
 // ───────────────────────── Web app
-app.use('/assets/*', async (c, next) => { await next(); c.header('Cache-Control', 'public, max-age=31536000, immutable') })
+app.use('/assets/*', async (c, next) => { await next(); if (c.res.status === 200) c.header('Cache-Control', 'public, max-age=31536000, immutable') })
+app.use('*', async (c, next) => { await next(); if (c.req.path === '/sw.js' || (c.res.headers.get('content-type') ?? '').includes('text/html')) c.header('Cache-Control', 'no-cache') })
 app.use('/*', serveStatic({ root: './dist' }))
+// Un fitxer d'una versió antiga ja no existeix: ha de ser un 404, no la pàgina (el navegador el desaria com a codi).
+app.get('/assets/*', (c) => c.text('No trobat', 404))
 app.get('*', async (c) => {
+  c.header('Cache-Control', 'no-cache')
   try { return c.html(await readFile('./dist/index.html', 'utf8')) }
   catch { return c.text('Veu del Poble API. El frontend no està compilat (npm run build).', 200) }
 })

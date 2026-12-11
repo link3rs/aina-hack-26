@@ -73,7 +73,7 @@ export async function investigate(subject: string, corpus: SourceBook, emit: Emi
   send({ type: 'step', id: 'contrast', label: 'Contrastant evidències', status: 'running' })
   const espurnes: Espurna[] = []
   const initial = corpus.list.filter((s) => s.kind === 'article' || s.kind === 'document').slice(0, 8)
-  for (const claim of claims) {
+  const contrastOne = async (claim: Claim) => {
     const pool = [...new Map([...initial, ...(perClaim.get(claim.i) ?? [])].map((s) => [s.n, s])).values()].slice(0, 14)
     const valid = new Set(pool.map((s) => s.n))
     const out = await chatJson<{ veredicte?: string; explicacio?: string; evidencies?: unknown }>([
@@ -91,15 +91,18 @@ export async function investigate(subject: string, corpus: SourceBook, emit: Emi
       send({ type: 'espurna', espurna })
     }
   }
-  send({ type: 'step', id: 'contrast', label: 'Evidències contrastades', status: 'done' })
 
-  // 4. Titular, omissions i dades desactualitzades
+  // 4. Titular, omissions i dades desactualitzades (en paral·lel amb el contrast)
   send({ type: 'step', id: 'context', label: 'Revisant titular, omissions i context', status: 'running' })
   const valid = new Set(corpus.list.map((s) => s.n))
-  const extra = await chatJson<{ espurnes?: { tipus?: string; afirmacio?: string; explicacio?: string; evidencies?: unknown }[] }>([
+  const extraP = chatJson<{ espurnes?: { tipus?: string; afirmacio?: string; explicacio?: string; evidencies?: unknown }[] }>([
     { role: 'system', content: SYSTEM },
     { role: 'user', content: `Contingut analitzat:\n${subject.slice(0, 1800)}\n\nFonts:\n${fmt(corpus.list.slice(0, 16), 300)}\n\nDetecta, NOMÉS si les fonts ho demostren: titulars que no es corresponen amb el contingut (titular), omissions rellevants (omissio), dades incorrectes o desactualitzades (dada_incorrecta), contradiccions entre fonts (contradiccio). Si no n'hi ha cap, retorna una llista buida.\nRetorna NOMÉS JSON: {"espurnes": [{"tipus": "...", "afirmacio": "...", "explicacio": "...", "evidencies": [{"font": n, "posicio": "suport|contradiu|context", "cita": "..."}]}]}` },
   ], { ...opts, maxTokens: 700 }).catch(() => null)
+  await Promise.all(claims.map(contrastOne))
+  espurnes.sort((a, b) => (a.claim ?? 0) - (b.claim ?? 0))
+  send({ type: 'step', id: 'contrast', label: 'Evidències contrastades', status: 'done' })
+  const extra = await extraP
   for (const e of (extra?.espurnes ?? []).slice(0, 3)) {
     if (!e.afirmacio || !e.explicacio || !EXTRA_KINDS.includes(e.tipus ?? '')) continue
     const evidence = cleanEvidence(e.evidencies, valid)

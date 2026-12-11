@@ -37,6 +37,8 @@
 @layer base {
   * { -webkit-tap-highlight-color: transparent; }
   html, body, #root { height: 100%; }
+  /* A l'iPhone, 100% pot quedar curt (barra de Safari, app instal·lada): es fixa l'app a tota la pantalla visible. */
+  #root { position: fixed; inset: 0; height: auto; overflow: auto; }
   body {
     margin: 0;
     background: var(--bg);
@@ -75,6 +77,8 @@
 
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+/* Barra inferior: se solapa en part amb la zona de l'indicador d'inici, com les barres natives d'iOS. */
+.pb-nav { padding-bottom: max(calc(env(safe-area-inset-bottom) - 16px), 0px); }
 
 /* MapLibre: integra els controls amb la identitat */
 .maplibregl-ctrl-attrib { background: transparent !important; font-size: 9px; color: var(--muted); }

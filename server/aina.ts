@@ -15,13 +15,28 @@ async function metric(model: string, endpoint: string, started: number, status: 
   } catch { /* les mètriques mai han de trencar la petició */ }
 }
 
+// L'API del BSC accepta unes 8 crides simultànies sense errors (mesurat: a 32 en rebutja un terç).
+const MAX_PARALLEL = Number(process.env.AINA_CONCURRENCY ?? 8)
+let active = 0
+const waiting: (() => void)[] = []
+async function acquire() { if (active >= MAX_PARALLEL) await new Promise<void>((r) => waiting.push(r)); else active++ }
+function release() { const next = waiting.shift(); if (next) next(); else active-- }
+
 async function post(path: string, body: unknown, signal?: AbortSignal) {
-  return fetch(`${env.ainaBase}${path}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.ainaKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  })
+  await acquire()
+  try {
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(`${env.ainaBase}${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.ainaKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal,
+      })
+      if (![429, 502, 503].includes(res.status) || attempt >= 4) return res
+      await res.arrayBuffer().catch(() => null)
+      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1) + Math.random() * 500))
+    }
+  } finally { release() }
 }
 
 function chatBody(messages: ChatMessage[], o: ChatOpts, stream: boolean, thinkingOff: boolean) {

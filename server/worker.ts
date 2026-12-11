@@ -1,11 +1,11 @@
 // Worker independent: indexació periòdica i cua de verificacions Tallafocs.
-import { db } from './db'
 import { ainaReady } from './aina'
 import { runIngestion } from './ingest'
-import { runEventTallafocs } from './tallafocs'
+import { enqueuePending, verifyCycle } from './queue'
 
 const INGEST_EVERY_MIN = Number(process.env.INGEST_EVERY_MIN ?? 15)
-const AUTO_VERIFY_PER_CYCLE = Number(process.env.AUTO_VERIFY_PER_CYCLE ?? 3)
+const AUTO_VERIFY_PER_CYCLE = Number(process.env.AUTO_VERIFY_PER_CYCLE ?? 6)
+const VERIFY_CONCURRENCY = Number(process.env.VERIFY_CONCURRENCY ?? 2)
 const once = process.argv.includes('--once')
 
 async function ingestCycle() {
@@ -18,37 +18,10 @@ async function ingestCycle() {
   }
 }
 
-/** Encua automàticament les notícies publicades que encara no tenen cap verificació. */
-async function enqueueAutomatic() {
-  if (!ainaReady()) return
-  const c = await db()
-  const { data: events } = await c.from('events').select('id')
-    .eq('status', 'published').eq('verification_status', 'pendent')
-    .order('independent_sources', { ascending: false }).order('last_updated_at', { ascending: false }).limit(AUTO_VERIFY_PER_CYCLE)
-  for (const ev of events ?? []) {
-    const { count } = await c.from('verification_jobs').select('id', { count: 'exact', head: true }).eq('event_id', ev.id).in('status', ['queued', 'running'])
-    if (!count) await c.from('verification_jobs').insert({ event_id: ev.id, trigger: 'automatic' })
-  }
-}
-
-async function verifyCycle() {
-  const c = await db()
-  const { data: jobs } = await c.from('verification_jobs').select('*').eq('status', 'queued').order('created_at').limit(4)
-  for (const job of jobs ?? []) {
-    await c.from('verification_jobs').update({ status: 'running', started_at: new Date().toISOString() }).eq('id', job.id)
-    try {
-      await runEventTallafocs(job.event_id, job.trigger, () => {})
-      await c.from('verification_jobs').update({ status: 'ok', finished_at: new Date().toISOString() }).eq('id', job.id)
-    } catch (e) {
-      await c.from('verification_jobs').update({ status: 'error', error: String((e as Error).message).slice(0, 500), finished_at: new Date().toISOString() }).eq('id', job.id)
-    }
-  }
-}
-
 if (once) {
   await ingestCycle()
-  await enqueueAutomatic()
-  await verifyCycle()
+  await enqueuePending(AUTO_VERIFY_PER_CYCLE)
+  await verifyCycle(VERIFY_CONCURRENCY)
   process.exit(0)
 }
 
@@ -57,8 +30,13 @@ let busy = false
 const tick = async () => {
   if (busy) return
   busy = true
-  try { await ingestCycle(); await enqueueAutomatic() } finally { busy = false }
+  try { await ingestCycle(); await enqueuePending(AUTO_VERIFY_PER_CYCLE) } finally { busy = false }
 }
 void tick()
 setInterval(tick, INGEST_EVERY_MIN * 60_000)
-setInterval(() => { void verifyCycle().catch((e) => console.error('[verify]', e.message)) }, 30_000)
+let verifying = false
+setInterval(() => {
+  if (verifying) return
+  verifying = true
+  void verifyCycle(VERIFY_CONCURRENCY).catch((e) => console.error('[verify]', e.message)).finally(() => { verifying = false })
+}, 30_000)

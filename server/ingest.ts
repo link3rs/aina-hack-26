@@ -3,8 +3,15 @@ import { db, env } from './db'
 import { ainaReady, chatJson, translate } from './aina'
 import { AGENCIES, CATEGORY_KEYWORDS, PLACES, SOURCES, type Place } from './catalog'
 
-const UA = 'Mozilla/5.0 (compatible; VeuDelPobleBot/0.1; +https://veu.link3rs.com)'
+export const UA = 'Mozilla/5.0 (compatible; VeuDelPobleBot/0.1; +https://veu.link3rs.com)'
 const WINDOW_H = 72
+const PIPELINE_CONCURRENCY = Number(process.env.PIPELINE_CONCURRENCY ?? 4)
+
+/** Executa fn sobre tots els elements amb un màxim de `n` alhora. */
+export async function pool<T>(items: T[], n: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let i = 0
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, async () => { while (i < items.length) await fn(items[i++]) }))
+}
 const MIN_INDEPENDENT = 3
 const SIM_THRESHOLD = Number(process.env.CLUSTER_THRESHOLD ?? 0.3)
 
@@ -23,12 +30,12 @@ export function stripHtml(html: string) {
 const STOP = new Set(('el la els les un una uns unes de del dels al als a amb per que què i o en es se s no ni és son són ha han hi ho va van ser fer fa com més mes pero però si ja molt tot tots aquest aquesta aquests seu seva seus sobre entre fins des després abans durant contra sense també quan on qui cap any anys dia dies avui ahir demà nou nova pot poden vol dir diu segons ' +
   'los las unos unas y con por para su sus lo le les este esta estos como mas más muy sin tras desde hasta hay fue han ser son está están año años hoy ayer dice según tiene puede cuando donde quien todo todos').split(' '))
 
-const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+export const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
 function stems(text: string): string[] {
   return norm(text).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w) && !/^\d{1,2}$/.test(w)).map((w) => w.slice(0, 6))
 }
 
-function detectLanguage(text: string, fallback: string): string {
+export function detectLanguage(text: string, fallback: string): string {
   const t = ` ${text.toLowerCase()} `
   const count = (words: string[]) => words.reduce((n, w) => n + (t.split(w).length - 1), 0)
   const ca = count([' amb ', ' els ', ' i ', ' és ', ' aquest', ' per a ', ' què ', "l'", ' seva ', ' dels ', 'ç'])
@@ -183,7 +190,10 @@ async function fetchFeed(url: string): Promise<Parsed[]> {
   return parseFeed(await res.text())
 }
 
-export async function runIngestion(): Promise<IngestStats> {
+export type IngestOptions = { from?: number; to?: number; skipFeeds?: boolean; enrich?: boolean }
+
+/** Un cicle d'indexació. Amb `from`/`to` agrupa una finestra concreta (càrrega històrica) sense tornar a llegir els feeds. */
+export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> {
   const c = await db()
   const stats: IngestStats = { feeds_ok: 0, feeds_error: 0, articles_new: 0, events_new: 0, events_updated: 0, events_published: 0, enriched: 0 }
   const { data: job } = await c.from('ingestion_jobs').insert({}).select('id').single()
@@ -200,8 +210,9 @@ export async function runIngestion(): Promise<IngestStats> {
     const sourceById = new Map((sources ?? []).map((s) => [s.id as string, s]))
 
     // 2. Descobriment i extracció
-    const since = Date.now() - WINDOW_H * 3600_000
-    await Promise.all((sources ?? []).map(async (s) => {
+    const since = o.from ?? Date.now() - WINDOW_H * 3600_000
+    const until = o.to ?? Date.now() + 3600_000
+    if (!o.skipFeeds) await Promise.all((sources ?? []).map(async (s) => {
       try {
         const items = (await fetchFeed(s.feed_url)).filter((i) => Date.parse(i.published_at) > since && Date.parse(i.published_at) < Date.now() + 3600_000)
         const rows = items.map((i) => ({
@@ -224,7 +235,7 @@ export async function runIngestion(): Promise<IngestStats> {
     // 3-5. Duplicats, agrupació i recompte de fonts independents
     const { data: recent } = await c.from('articles')
       .select('id,source_id,url,title,description,content,image_url,language,origin_agency,published_at,tags')
-      .gte('published_at', new Date(since).toISOString()).order('published_at', { ascending: true }).limit(3000)
+      .gte('published_at', new Date(since).toISOString()).lt('published_at', new Date(until).toISOString()).order('published_at', { ascending: true }).limit(4000)
     const arts = (recent ?? []) as Art[]
     const mapped = new Map<string, string>()
     for (let i = 0; i < arts.length; i += 300) {
@@ -287,10 +298,10 @@ export async function runIngestion(): Promise<IngestStats> {
     }
 
     // 10. Titulars i resums (només amb models AINA; sense clau, queden pendents)
-    stats.enriched = await enrichEvents(8)
+    if (o.enrich !== false) stats.enriched = await enrichEvents(8)
 
     // 11. Ubicació precisa: la decideix ALIA; Nominatim només converteix el nom en coordenades
-    stats.located = await locateEvents(10)
+    if (o.enrich !== false) stats.located = await locateEvents(10)
 
     await c.from('ingestion_jobs').update({ status: 'ok', stats, finished_at: new Date().toISOString() }).eq('id', job?.id)
     return stats
@@ -309,17 +320,17 @@ export async function notifySavers(eventId: string, pref: string, title: string,
 const CATS = Object.keys(CATEGORY_KEYWORDS)
 
 /** Genera titular neutral i resum multi-font amb ALIA. */
-export async function enrichEvents(limit: number): Promise<number> {
+export async function enrichEvents(limit: number, concurrency = PIPELINE_CONCURRENCY): Promise<number> {
   const c = await db()
   const { data: events } = await c.from('events').select('id,title,category_slug')
     .eq('status', 'published').is('summary', null).order('last_updated_at', { ascending: false }).limit(limit)
   let done = 0
-  for (const ev of events ?? []) {
+  await pool(events ?? [], concurrency, async (ev) => {
     const { data: links } = await c.from('event_articles').select('articles(title,description,language,sources(name))').eq('event_id', ev.id)
     const arts = (links ?? []).map((l) => l.articles as unknown as { title: string; description: string | null; language: string; sources: { name: string } })
     if (!ainaReady()) {
       // Sense models: com a mínim tradueix… res. No inventem resums; només garantim titular en català si n'hi ha.
-      continue
+      return
     }
     try {
       const corpus = arts.slice(0, 8).map((a, i) => `[${i + 1}] ${a.sources?.name}: ${a.title}. ${a.description ?? ''}`).join('\n')
@@ -327,7 +338,7 @@ export async function enrichEvents(limit: number): Promise<number> {
         { role: 'system', content: 'Ets l\'editor de Veu del Poble, un servei català de contrast informatiu. Escrius en català, amb to neutral i sense opinions. Només fas servir fets presents a les fonts proporcionades. Si les fonts discrepen, ho dius explícitament sense resoldre-ho.' },
         { role: 'user', content: `Fonts sobre un mateix esdeveniment:\n${corpus}\n\nRetorna NOMÉS un JSON amb aquesta forma:\n{"titular": "titular informatiu i neutral, màxim 90 caràcters", "resum": "resum de 2 frases curtes, màxim 45 paraules, basat en les fonts", "categoria": "una de: ${CATS.join(', ')}"}` },
       ], { model: env.models.alia, maxTokens: 500 })
-      if (!out?.resum) continue
+      if (!out?.resum) return
       await c.from('events').update({
         title: out.titular?.slice(0, 160) || ev.title,
         summary: out.resum,
@@ -338,9 +349,8 @@ export async function enrichEvents(limit: number): Promise<number> {
       done++
     } catch (e) {
       console.error('[enrich]', (e as Error).message)
-      break
     }
-  }
+  })
   // Titulars en castellà sense resum: tradueix-los amb SalamandraTA.
   if (ainaReady()) {
     const { data: es } = await c.from('events').select('id,title').eq('status', 'published').is('summary', null).limit(10)
@@ -355,18 +365,26 @@ export async function enrichEvents(limit: number): Promise<number> {
 
 // ───────────────────────── Ubicació precisa (decisió del model + geocodificació convencional)
 type Geo = { lat: number; lng: number; country: string }
-let lastGeo = 0
-async function geocode(q: string): Promise<Geo | null> {
-  const wait = 1100 - (Date.now() - lastGeo)
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait)) // límit d'ús de Nominatim: 1 petició/s
-  lastGeo = Date.now()
-  try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=${encodeURIComponent(q)}`, { headers: { 'user-agent': UA, 'accept-language': 'ca' }, signal: AbortSignal.timeout(10_000) })
-    if (!r.ok) return null
-    const [hit] = (await r.json()) as { lat: string; lon: string; address?: { country_code?: string } }[]
-    if (!hit) return null
-    return { lat: Number(hit.lat), lng: Number(hit.lon), country: (hit.address?.country_code ?? 'es').toUpperCase() }
-  } catch { return null }
+const geoCache = new Map<string, Promise<Geo | null>>()
+let geoChain: Promise<unknown> = Promise.resolve()
+/** Nominatim admet 1 petició/s: les crides es fan en cua encara que el pipeline vagi en paral·lel, i es reaprofiten. */
+function geocode(q: string): Promise<Geo | null> {
+  const key = q.toLowerCase()
+  const hit = geoCache.get(key)
+  if (hit) return hit
+  const run = geoChain.then(async (): Promise<Geo | null> => {
+    await new Promise((r) => setTimeout(r, 1100))
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=${encodeURIComponent(q)}`, { headers: { 'user-agent': UA, 'accept-language': 'ca' }, signal: AbortSignal.timeout(10_000) })
+      if (!r.ok) return null
+      const [hit] = (await r.json()) as { lat: string; lon: string; address?: { country_code?: string } }[]
+      if (!hit) return null
+      return { lat: Number(hit.lat), lng: Number(hit.lon), country: (hit.address?.country_code ?? 'es').toUpperCase() }
+    } catch { return null }
+  })
+  geoChain = run
+  geoCache.set(key, run)
+  return run
 }
 const km = (a: Geo, b: Geo) => {
   const rad = (d: number) => (d * Math.PI) / 180
@@ -377,13 +395,13 @@ const AMBITS = ['exacta', 'municipi', 'comarca', 'regio', 'pais'] as const
 
 /** ALIA decideix on passa cada notícia (lloc concret si les fonts el diuen). Mai s'inventen coordenades:
  *  si el lloc no es pot geocodificar, es baixa al municipi; si tampoc, la notícia queda sense ubicació. */
-export async function locateEvents(limit: number): Promise<number> {
+export async function locateEvents(limit: number, concurrency = PIPELINE_CONCURRENCY): Promise<number> {
   if (!ainaReady()) return 0
   const c = await db()
   const { data: events } = await c.from('events').select('id,title,summary')
     .eq('status', 'published').is('location_model', null).order('last_updated_at', { ascending: false }).limit(limit)
   let done = 0
-  for (const ev of events ?? []) {
+  await pool(events ?? [], concurrency, async (ev) => {
     try {
       const { data: links } = await c.from('event_articles').select('articles(title,description)').eq('event_id', ev.id)
       const arts = (links ?? []).map((l) => l.articles as unknown as { title: string; description: string | null })
@@ -392,7 +410,7 @@ export async function locateEvents(limit: number): Promise<number> {
         { role: 'system', content: 'Ets un documentalista que geolocalitza notícies. Només fas servir llocs esmentats explícitament a les fonts. No dedueixes ni inventes adreces.' },
         { role: 'user', content: `Fonts sobre un mateix esdeveniment:\n${corpus}\n\nOn passa físicament el fet principal? Retorna NOMÉS un JSON:\n{"lloc": "nom oficial del lloc concret (equipament, edifici, recinte, carrer, barri, port, hospital, estadi...) si les fonts el diuen, o null", "municipi": "municipi on passa, o null", "territori": "comarca, regió o país si no hi ha municipi, o null", "ambit": "exacta | municipi | comarca | regio | pais | cap"}\n\nRegles:\n- Fes servir NOMÉS llocs que surtin a les fonts d'aquesta notícia; mai els dels exemples.\n- "exacta" només si les fonts esmenten un lloc concret.\n- Si s'esmenta un municipi (on passa el fet, on es deté algú, on té la seu la institució local afectada), omple "municipi" i ambit és "municipi".\n- Si només s'esmenta una comarca, regió o país, omple "territori".\n- "cap" només si el text no esmenta cap municipi, regió ni país. La majoria de notícies sí que n'esmenten algun.\n\nExemples:\n"L'IPC puja dues dècimes al novembre" -> {"lloc": null, "municipi": null, "territori": null, "ambit": "cap"}\n"Detenen a Lleida un home per estafa" -> {"lloc": null, "municipi": "Lleida", "territori": "Segrià", "ambit": "municipi"}\n"El congrés de pediatria s'inaugura a l'Auditori de Girona" -> {"lloc": "Auditori de Girona", "municipi": "Girona", "territori": "Gironès", "ambit": "exacta"}\n"L'ajuntament de Valls contracta tres agents" -> {"lloc": null, "municipi": "Valls", "territori": "Alt Camp", "ambit": "municipi"}\n"Les pluges deixen 80 litres al Pallars Sobirà" -> {"lloc": null, "municipi": null, "territori": "Pallars Sobirà", "ambit": "comarca"}` },
       ], { model: env.models.alia, maxTokens: 200 })
-      if (!out) continue
+      if (!out) return
       // Segona comprovació abans de donar una notícia per no localitzable: pregunta directa i curta al mateix model.
       if (!out.municipi?.trim() && !out.territori?.trim()) {
         const second = await chatJson<{ municipi?: string | null; territori?: string | null }>([
@@ -429,8 +447,7 @@ export async function locateEvents(limit: number): Promise<number> {
       done++
     } catch (e) {
       console.error('[locate]', (e as Error).message)
-      break
     }
-  }
+  })
   return done
 }

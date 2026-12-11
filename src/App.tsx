@@ -163,7 +163,7 @@ export default function App() {
           ))}
         </main>
 
-        {nav('pb-safe z-20 flex shrink-0 border-t border-line bg-bg md:hidden [&>button]:h-[58px]', 'nav-bottom')}
+        {nav('pb-nav z-20 flex shrink-0 border-t border-line bg-bg md:hidden [&>button]:h-[54px]', 'nav-bottom')}
       </div>
 
       <AnimatePresence>{detail && <EventDetail key={detail.id} id={detail.id} focus={detail.focus} preview={detail.preview} />}</AnimatePresence>
