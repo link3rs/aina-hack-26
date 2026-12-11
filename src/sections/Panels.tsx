@@ -29,7 +29,7 @@ function MainMenu() {
       <H>Aparença</H><ThemePicker />
       <div className="mt-8 border-t border-line">
         <Row icon="settings" label="Preferències" onClick={() => set({ panel: 'perfil' })} />
-        <Row icon="flag" label="Informa d’un error" onClick={() => useStore.getState().needAuth() && set({ panel: null, report: { kind: 'app', label: 'Problema amb l’aplicació' } })} />
+        <Row icon="flag" label="Informa d’un error" onClick={() => set({ panel: null, report: { kind: 'app', label: 'Problema amb l’aplicació' } })} />
         {isAdmin && <Row icon="out" label="Panell d’administració" onClick={() => { location.href = '/admin' }} />}
       </div>
       <p className="label mt-8 text-muted">Punt i Coma / Models AINA · BSC</p>
@@ -310,7 +310,7 @@ function Perfil() {
         </>
       )}
       <H>Ajuda’ns a millorar</H>
-      <Button variant="line" className="w-full" onClick={() => useStore.getState().needAuth() && set({ report: { kind: 'app', label: 'Problema amb l’aplicació' } })}><Icon name="flag" size={17} />Informa d’un error</Button>
+      <Button variant="line" className="w-full" onClick={() => set({ report: { kind: 'app', label: 'Problema amb l’aplicació' } })}><Icon name="flag" size={17} />Informa d’un error</Button>
       <H>Privacitat</H>
       <p className="text-[14px] leading-snug text-muted">El teu arxiu, preferències, converses, documents i informes només són accessibles des del teu compte. Les valoracions mai alteren les conclusions de les verificacions.</p>
       {isAdmin && <a href="/admin" className="mt-6 flex h-12 items-center justify-between border border-fg px-4 text-[15px] font-bold">Panell d’administració<Icon name="out" size={17} /></a>}

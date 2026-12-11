@@ -82,6 +82,12 @@
 @media (prefers-reduced-motion: reduce) { .tab-pane { transition: none; transform: none; } }
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .detail-cap { height: calc(env(safe-area-inset-top) + 48px); }
+.detail-hero { height: calc(env(safe-area-inset-top) + 48px + 75vw); }
+.detail-hero-img {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,.22) calc(env(safe-area-inset-top) + 28px), rgba(0,0,0,.7) calc(env(safe-area-inset-top) + 84px), #000 calc(env(safe-area-inset-top) + 150px));
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,.22) calc(env(safe-area-inset-top) + 28px), rgba(0,0,0,.7) calc(env(safe-area-inset-top) + 84px), #000 calc(env(safe-area-inset-top) + 150px));
+}
+@media (min-width: 768px) { .detail-hero { height: 480px; } }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 /* Barra inferior: se solapa en part amb la zona de l'indicador d'inici, com les barres natives d'iOS. */
 .pb-nav { padding-bottom: max(calc(env(safe-area-inset-bottom) - 20px), 0px); }

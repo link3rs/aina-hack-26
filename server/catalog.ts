@@ -1,6 +1,6 @@
 // Catàleg inicial: fonts, categories i nomenclàtor. Les fonts es sincronitzen a la taula `sources`.
 
-export type SourceSeed = { name: string; domain: string; feed_url: string; owner_group: string; language: 'ca' | 'es'; scope: string }
+export type SourceSeed = { name: string; domain: string; feed_url: string; owner_group: string; language: 'ca' | 'es' | 'en' | 'fr' | 'de' | 'it' | 'pt'; scope: string }
 
 // owner_group identifica el grup editor: dos mitjans del mateix grup compten com una sola font independent.
 export const SOURCES: SourceSeed[] = [
@@ -23,6 +23,26 @@ export const SOURCES: SourceSeed[] = [
   { name: 'Europa Press Catalunya', domain: 'europapress.es', feed_url: 'https://www.europapress.es/rss/rss.aspx?ch=00289', owner_group: 'Europa Press', language: 'es', scope: 'nacional' },
   { name: 'Directa', domain: 'directa.cat', feed_url: 'https://www.directa.cat/feed/', owner_group: 'Directa', language: 'ca', scope: 'nacional' },
   { name: 'Diari de Sabadell', domain: 'diaridesabadell.com', feed_url: 'https://www.diaridesabadell.com/feed/', owner_group: 'Diari de Sabadell', language: 'ca', scope: 'local' },
+  // Mitjans estatals en castellà
+  { name: 'RTVE', domain: 'rtve.es', feed_url: 'https://api2.rtve.es/rss/temas_noticias.xml', owner_group: 'RTVE', language: 'es', scope: 'estatal' },
+  { name: 'El Mundo', domain: 'elmundo.es', feed_url: 'https://www.elmundo.es/rss/portada.xml', owner_group: 'Unidad Editorial', language: 'es', scope: 'estatal' },
+  { name: 'ABC', domain: 'abc.es', feed_url: 'https://www.abc.es/rss/2.0/portada/', owner_group: 'Vocento', language: 'es', scope: 'estatal' },
+  { name: '20minutos', domain: '20minutos.es', feed_url: 'https://www.20minutos.es/rss/', owner_group: 'Henneo', language: 'es', scope: 'estatal' },
+  // Mitjans internacionals: els titulars i entradetes es tradueixen al català amb SalamandraTA
+  { name: 'BBC News', domain: 'bbc.co.uk', feed_url: 'https://feeds.bbci.co.uk/news/world/rss.xml', owner_group: 'BBC', language: 'en', scope: 'internacional' },
+  { name: 'The Guardian', domain: 'theguardian.com', feed_url: 'https://www.theguardian.com/world/rss', owner_group: 'Guardian Media Group', language: 'en', scope: 'internacional' },
+  { name: 'Al Jazeera', domain: 'aljazeera.com', feed_url: 'https://www.aljazeera.com/xml/rss/all.xml', owner_group: 'Al Jazeera', language: 'en', scope: 'internacional' },
+  { name: 'DW', domain: 'dw.com', feed_url: 'https://rss.dw.com/rdf/rss-en-world', owner_group: 'Deutsche Welle', language: 'en', scope: 'internacional' },
+  { name: 'NPR', domain: 'npr.org', feed_url: 'https://feeds.npr.org/1004/rss.xml', owner_group: 'NPR', language: 'en', scope: 'internacional' },
+  { name: 'Politico Europe', domain: 'politico.eu', feed_url: 'https://www.politico.eu/feed/', owner_group: 'Axel Springer', language: 'en', scope: 'internacional' },
+  { name: 'Le Monde', domain: 'lemonde.fr', feed_url: 'https://www.lemonde.fr/international/rss_full.xml', owner_group: 'Le Monde', language: 'fr', scope: 'internacional' },
+  { name: 'France 24', domain: 'france24.com', feed_url: 'https://www.france24.com/fr/rss', owner_group: 'France Médias Monde', language: 'fr', scope: 'internacional' },
+  { name: 'Le Figaro', domain: 'lefigaro.fr', feed_url: 'https://www.lefigaro.fr/rss/figaro_international.xml', owner_group: 'Groupe Figaro', language: 'fr', scope: 'internacional' },
+  { name: 'Tagesschau', domain: 'tagesschau.de', feed_url: 'https://www.tagesschau.de/index~rss2.xml', owner_group: 'ARD', language: 'de', scope: 'internacional' },
+  { name: 'Der Spiegel', domain: 'spiegel.de', feed_url: 'https://www.spiegel.de/ausland/index.rss', owner_group: 'Spiegel', language: 'de', scope: 'internacional' },
+  { name: 'ANSA', domain: 'ansa.it', feed_url: 'https://www.ansa.it/sito/notizie/mondo/mondo_rss.xml', owner_group: 'ANSA', language: 'it', scope: 'internacional' },
+  { name: 'la Repubblica', domain: 'repubblica.it', feed_url: 'https://www.repubblica.it/rss/esteri/rss2.0.xml', owner_group: 'GEDI', language: 'it', scope: 'internacional' },
+  { name: 'Público', domain: 'publico.pt', feed_url: 'https://feeds.feedburner.com/PublicoRSS', owner_group: 'Sonae', language: 'pt', scope: 'internacional' },
 ]
 
 // Agències: un teletip reproduït per diversos mitjans és una sola font original.

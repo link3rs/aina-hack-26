@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { motion } from 'motion/react'
 import { ago, cx, eventUrl, fullDate, haptic, PRECISION, queryClient, share, stream, supabase, type FeedEvent } from '../lib/core'
@@ -23,17 +22,15 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
   const scroller = useRef<HTMLDivElement>(null)
   const [solid, setSolid] = useState(false)
   const image = event?.image_url ?? null
-  const { data: tone } = useQuery({ queryKey: ['tone', image], enabled: !!image, staleTime: Infinity, queryFn: async () => (await fetch(`/api/image-tone?u=${encodeURIComponent(image!)}`)).json() as Promise<{ tone: 'light' | 'dark'; color: string | null }> })
   // Barra superior: transparent sobre la foto, sòlida quan la foto ja ha passat
   useEffect(() => {
     const el = scroller.current
     if (!el) return
-    const on = () => { const fig = el.querySelector('figure > div') as HTMLElement | null; setSolid(el.scrollTop > (fig ? fig.offsetHeight - 8 : 120)) }
+    const on = () => { const hero = el.querySelector('.detail-hero') as HTMLElement | null; setSolid(!hero || el.scrollTop > hero.offsetHeight - 64) }
     on(); el.addEventListener('scroll', on, { passive: true })
     return () => el.removeEventListener('scroll', on)
-  }, [!!image])
+  }, [image])
   const over = !!image && !solid
-  const ink = over ? (tone?.tone === 'light' ? '[&_button]:!text-black' : '[&_button]:!text-white') : ''
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !useStore.getState().report && !useStore.getState().panel) close() }
@@ -61,7 +58,7 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
 
   return (
     <motion.div className="fixed inset-0 z-40 bg-bg" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.18 } }} transition={{ duration: 0.22 }}>
-      <div className={cx('pt-safe absolute inset-x-0 top-0 z-10 flex items-center justify-between px-2 transition-colors duration-200', over ? 'bg-transparent' : 'bg-bg', ink)}>
+      <div className={cx('pt-safe absolute inset-x-0 top-0 z-10 flex items-center justify-between px-2 transition-colors duration-200', over ? 'bg-transparent' : 'bg-bg')}>
           <IconButton icon="back" label="Torna" onClick={close} className="h-12 w-12" />
           <div className="flex">
             <IconButton icon={playing ? 'stop' : 'listen'} label={playing ? 'Atura' : 'Escolta la notícia'} active={playing} fill={false}
@@ -71,12 +68,7 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
           </div>
       </div>
       <div ref={scroller} className="scroll h-full">
-        {/* Capçalera de la foto: la part alta de la imatge, reflectida i desenfocada, la prolonga fins a dalt de tot */}
-        {image ? (
-          <div aria-hidden className="detail-cap relative overflow-hidden" style={{ background: tone?.color ?? 'var(--surface)' }}>
-            <img src={image} alt="" className="absolute inset-x-0 bottom-0 w-full origin-bottom -scale-y-100 object-cover object-top blur-2xl" style={{ height: '75vw', transform: 'scaleY(-1) scale(1.25)' }} />
-          </div>
-        ) : <div className="detail-cap" />}
+        {!image && <div className="detail-cap" />}
 
         {error && <p className="headline px-5 py-20 text-[26px]">{(error as Error).message}</p>}
 
@@ -84,8 +76,9 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
           <article className="mx-auto max-w-3xl pb-40">
             {event.image_url && (
               <figure className="md:px-0">
-                <div className="aspect-[4/3] overflow-hidden bg-surface md:aspect-[16/9]">
-                  <img src={event.image_url} alt="" className="h-full w-full object-cover" />
+                {/* La foto ocupa també la franja de la barra superior i es fon cap amunt amb el fons */}
+                <div className="detail-hero relative overflow-hidden">
+                  <img src={event.image_url} alt="" className="detail-hero-img absolute inset-0 h-full w-full object-cover" />
                 </div>
                 {event.image_credit && <figcaption className="label px-5 pt-2 text-muted md:px-0">Imatge: {event.image_credit}</figcaption>}
               </figure>
@@ -175,7 +168,7 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
                 <IconButton icon="thumbUp" label="M’ha estat útil" active={value(id) === 1} fill={false} onClick={() => react(id, 1)} />
                 <IconButton icon="thumbDown" label="No m’ha estat útil" active={value(id) === -1} fill={false} onClick={() => react(id, -1)} />
               </div>
-              <button className="label inline-flex items-center gap-1.5 whitespace-nowrap py-2 underline underline-offset-4" onClick={() => useStore.getState().needAuth() && set({ report: { kind: 'event', id, version: event.tallafocs_version, label: event.title } })}>
+              <button className="label inline-flex items-center gap-1.5 whitespace-nowrap py-2 underline underline-offset-4" onClick={() => set({ report: { kind: 'event', id, version: event.tallafocs_version, label: event.title } })}>
                 <Icon name="flag" size={13} />Informa d’un error
               </button>
             </div>
@@ -275,7 +268,7 @@ function TallafocsSection({ event, data }: { event: FeedEvent; data: ReturnType<
             <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
               <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={run}><Icon name="redo" size={13} />Torna a analitzar</button>
               <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={() => toggle('tallafocs', tf.id)}><Icon name="bookmark" size={13} fill={isSaved(bookmarks, 'tallafocs', tf.id)} />{isSaved(bookmarks, 'tallafocs', tf.id) ? 'Guardada' : 'Guarda'}</button>
-              <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={() => useStore.getState().needAuth() && set({ report: { kind: 'tallafocs', id: tf.id, version: tf.version, label: `Tallafocs v${tf.version}: ${event.title}` } })}><Icon name="flag" size={13} />Informa d’un error</button>
+              <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={() => set({ report: { kind: 'tallafocs', id: tf.id, version: tf.version, label: `Tallafocs v${tf.version}: ${event.title}` } })}><Icon name="flag" size={13} />Informa d’un error</button>
             </div>
           </motion.div>
         )}

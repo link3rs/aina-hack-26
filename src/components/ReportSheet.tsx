@@ -12,6 +12,7 @@ export default function ReportSheet() {
   const set = useStore((s) => s.set)
   const toast = useStore((s) => s.toast)
   const submit = useSubmitReport()
+  const user = useStore((s) => s.user)
   const [type, setType] = useState('')
   const [explanation, setExplanation] = useState('')
   const [links, setLinks] = useState('')
@@ -24,7 +25,7 @@ export default function ReportSheet() {
     try {
       await submit.mutateAsync({ target_kind: report.kind, target_id: report.id, target_version: report.version, type, explanation: explanation.trim(), links: urls, files })
       haptic('medium')
-      toast('Informe enviat. El pots seguir des del teu perfil.')
+      toast(user ? 'Informe enviat. El pots seguir des del teu perfil.' : 'Informe enviat. Gràcies per avisar.')
       set({ report: null })
     } catch { /* l'error es mostra a sota */ }
   }
@@ -56,14 +57,14 @@ export default function ReportSheet() {
             <textarea value={links} onChange={(e) => setLinks(e.target.value)} rows={2} placeholder="https://… (un per línia)" inputMode="url"
               className="w-full resize-none border border-line bg-transparent p-3 text-[15px] outline-none placeholder:text-muted focus:border-fg" />
           </label>
-          <div>
+          <div hidden={!user}>
             <span className="label mb-2 block text-muted">Evidències adjuntes</span>
             <label className="flex h-12 cursor-pointer items-center gap-2 border border-dashed border-line px-3 text-[14px]">
               <Icon name="clip" size={17} />{files.length ? files.map((f) => f.name).join(', ') : 'Afegeix fitxers (màxim 4)'}
               <input type="file" multiple className="hidden" accept="image/*,.pdf,.docx,.txt" onChange={(e) => setFiles([...(e.target.files ?? [])].slice(0, 4))} />
             </label>
           </div>
-          {submit.isError && <p className="text-[14px] text-accent">No s’ha pogut enviar l’informe. Torna-ho a provar.</p>}
+          {submit.isError && <p className="text-[14px] text-accent">{(submit.error as Error)?.message || 'No s’ha pogut enviar l’informe.'} Torna-ho a provar.</p>}
           <p className="text-[13px] leading-snug text-muted">Els informes poden provocar una nova verificació, però no modifiquen les conclusions sense una revisió de les evidències.</p>
           <Button onClick={send} disabled={!type || submit.isPending} className="w-full">{submit.isPending ? 'Enviant…' : 'Envia l’informe'}</Button>
         </div>

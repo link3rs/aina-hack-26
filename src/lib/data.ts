@@ -147,8 +147,15 @@ export function hideEvent(id: string) {
 export function useSubmitReport() {
   return useMutation({
     mutationFn: async (r: { target_kind: string; target_id?: string; target_version?: number; type: string; explanation: string; links: string[]; files: File[] }) => {
-      const uid = useStore.getState().user!.id
+      const uid = useStore.getState().user?.id
       const { files, ...row } = r
+      if (!uid) {
+        // Sense compte: l'informe el desa el servidor (sense fitxers adjunts)
+        const res = await fetch('/api/report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(row) })
+        const out = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(out.error ?? 'No s’ha pogut enviar')
+        return out.id as string
+      }
       const { data, error } = await supabase.from('reports').insert(row).select('id').single()
       if (error) throw error
       for (const f of files.slice(0, 4)) {

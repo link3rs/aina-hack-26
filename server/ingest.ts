@@ -4,6 +4,7 @@ import { ainaReady, chatJson, translate } from './aina'
 import { AGENCIES, CATEGORY_KEYWORDS, PLACES, SOURCES, type Place } from './catalog'
 import { pageImage, readArticle, resolveGoogleNews } from './search'
 
+const FOREIGN_PER_CYCLE = Number(process.env.FOREIGN_PER_CYCLE ?? 24)
 export const UA = 'Mozilla/5.0 (compatible; PuntIComaBot/0.1; +https://veu.link3rs.com)'
 const WINDOW_H = 72
 const PIPELINE_CONCURRENCY = Number(process.env.PIPELINE_CONCURRENCY ?? 4)
@@ -183,7 +184,7 @@ function cluster(arts: Art[]): number[][] {
 }
 
 // ───────────────────────── Pipeline
-export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number }
+export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number; translated?: number }
 
 async function fetchFeed(url: string): Promise<Parsed[]> {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' }, signal: AbortSignal.timeout(15000) })
@@ -213,9 +214,12 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
     // 2. Descobriment i extracció
     const since = o.from ?? Date.now() - WINDOW_H * 3600_000
     const until = o.to ?? Date.now() + 3600_000
+    const foreign: { source_id: string; lang: string; item: Parsed }[] = []
     if (!o.skipFeeds) await Promise.all((sources ?? []).map(async (s) => {
       try {
-        const items = (await fetchFeed(s.feed_url)).filter((i) => Date.parse(i.published_at) > since && Date.parse(i.published_at) < Date.now() + 3600_000)
+        let items = (await fetchFeed(s.feed_url)).filter((i) => Date.parse(i.published_at) > since && Date.parse(i.published_at) < Date.now() + 3600_000)
+        // Altres llengües: es reserven per traduir-les al català abans de desar-les
+        if (s.language !== 'ca' && s.language !== 'es') { foreign.push(...items.slice(0, 12).map((item) => ({ source_id: s.id as string, lang: s.language as string, item }))); items = [] }
         const rows = items.map((i) => ({
           source_id: s.id, ...i, origin_agency: detectAgency(i),
           language: detectLanguage(`${i.title} ${i.description}`, s.language),
@@ -233,11 +237,46 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
       }
     }))
 
+    // 2b. Fonts internacionals: SalamandraTA tradueix titular i entradeta; es conserva el titular original
+    if (foreign.length && ainaReady()) {
+      const known = new Set<string>()
+      const urls = foreign.map((f) => f.item.url)
+      for (let i = 0; i < urls.length; i += 15) {
+        const { data } = await c.from('articles').select('url').in('url', urls.slice(i, i + 15))
+        for (const r of data ?? []) known.add(r.url as string)
+      }
+      // Repartit entre mitjans (els més recents de cadascun) per no gastar la quota en un de sol
+      const bySource = new Map<string, typeof foreign>()
+      for (const f of foreign.filter((x) => !known.has(x.item.url)).sort((a, b) => Date.parse(b.item.published_at) - Date.parse(a.item.published_at))) bySource.set(f.source_id, [...(bySource.get(f.source_id) ?? []), f])
+      const picked: typeof foreign = []
+      for (let round = 0; picked.length < FOREIGN_PER_CYCLE && round < 12; round++) for (const list of bySource.values()) if (list[round] && picked.length < FOREIGN_PER_CYCLE) picked.push(list[round])
+      let translated = 0, failed = 0, lastError = ''
+      await pool(picked, 4, async ({ source_id, lang, item }) => {
+        const title = await translate(item.title, lang, 'ca')
+        if (!title) { failed++; return }
+        const description = item.description ? (await translate(item.description.slice(0, 400), lang, 'ca')) ?? '' : ''
+        const { data, error } = await c.from('articles').upsert([{ ...item, source_id, title: title.slice(0, 300), title_original: item.title, description, content: '', origin_agency: detectAgency(item), language: lang }], { onConflict: 'url', ignoreDuplicates: true }).select('id')
+        if (error) { failed++; lastError = error.message }
+        translated += data?.length ?? 0
+      })
+      stats.articles_new += translated
+      stats.translated = translated
+      if (failed) console.error(`[ingest] traducció: ${failed} de ${picked.length} sense desar${lastError ? ` · ${lastError.slice(0, 160)}` : ' (el model no ha respost)'}`)
+    }
+
     // 3-5. Duplicats, agrupació i recompte de fonts independents
-    const { data: recent } = await c.from('articles')
-      .select('id,source_id,url,title,description,content,image_url,language,origin_agency,published_at,tags')
-      .gte('published_at', new Date(since).toISOString()).lt('published_at', new Date(until).toISOString()).order('published_at', { ascending: true }).limit(4000)
-    const arts = (recent ?? []) as Art[]
+    // Es llegeixen per pàgines i començant pels més recents: l'API retorna com a màxim 1.000 files per consulta,
+    // i si es tallés pels més antics els articles nous no s'agruparien mai.
+    const recent: Art[] = []
+    for (let page = 0; page < 6; page++) {
+      const { data } = await c.from('articles')
+        .select('id,source_id,url,title,description,content,image_url,language,origin_agency,published_at,tags')
+        .gte('published_at', new Date(since).toISOString()).lt('published_at', new Date(until).toISOString())
+        .order('published_at', { ascending: false }).range(page * 1000, page * 1000 + 999)
+      recent.push(...((data ?? []) as Art[]))
+      if ((data?.length ?? 0) < 1000) break
+    }
+    const arts = recent.reverse()
     const mapped = new Map<string, string>()
     for (let i = 0; i < arts.length; i += 300) {
       const { data } = await c.from('event_articles').select('event_id,article_id').in('article_id', arts.slice(i, i + 300).map((a) => a.id))

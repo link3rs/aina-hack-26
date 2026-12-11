@@ -238,6 +238,25 @@ app.post('/api/client-error', async (c) => {
   return c.body(null, 204)
 })
 
+// Informes d'error sense compte: els desa el backend, sense usuari associat.
+app.post('/api/report', async (c) => {
+  const ip = c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'anon'
+  if (limited(`report:${ip}`, 5, 10 * 60_000)) return c.json({ error: 'Massa informes seguits. Torna-ho a provar d’aquí a uns minuts.' }, 429)
+  const b = await c.req.json().catch(() => null) as Record<string, unknown> | null
+  const kinds = ['event', 'tallafocs', 'espurna', 'message', 'app']
+  if (!b || !kinds.includes(String(b.target_kind)) || !/^[a-z_]{3,30}$/.test(String(b.type))) return c.json({ error: 'Informe invàlid' }, 400)
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  const links = (Array.isArray(b.links) ? b.links : []).map(String).filter((l) => /^https?:\/\/\S{4,400}$/.test(l)).slice(0, 6)
+  const { data, error } = await (await db()).from('reports').insert({
+    user_id: null, target_kind: b.target_kind, type: b.type,
+    target_id: uuid.test(String(b.target_id)) ? b.target_id : null,
+    target_version: Number.isInteger(b.target_version) ? b.target_version : null,
+    explanation: String(b.explanation ?? '').slice(0, 2000), links,
+  }).select('id').single()
+  if (error) return c.json({ error: 'No s’ha pogut desar l’informe' }, 500)
+  return c.json({ id: data.id })
+})
+
 app.all('/api/*', (c) => c.json({ error: 'No trobat' }, 404))
 
 // ───────────────────────── Web app

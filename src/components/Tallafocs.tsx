@@ -142,7 +142,7 @@ export function ResearchResult({ claims, espurnes, onReportEspurna }: {
       {espurnes.length > 0 && (
         <div id="espurnes" className="mt-6">
           <h4 className="label mb-3 flex items-center gap-1.5 text-accent"><Icon name="spark" size={13} />{espurnes.length} {espurnes.length === 1 ? 'Espurna' : 'Espurnes'}</h4>
-          <div className="space-y-2.5">{espurnes.map((e, i) => <EspurnaCard key={e.id ?? i} espurna={e} index={i} onReport={onReportEspurna && (() => needAuth() && onReportEspurna(e))} />)}</div>
+          <div className="space-y-2.5">{espurnes.map((e, i) => <EspurnaCard key={e.id ?? i} espurna={e} index={i} onReport={onReportEspurna && (() => onReportEspurna(e))} />)}</div>
         </div>
       )}
       {claims.length > 0 && (
