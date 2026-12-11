@@ -5,7 +5,7 @@ import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { readFile } from 'node:fs/promises'
 import { db, env, userDb, userFromToken } from './db'
-import { ainaReady, chatStream, decide, listModels, speak, transcribe, type ChatMessage } from './aina'
+import { ainaReady, chatStream, decide, listModels, speak, transcribe, translate, type ChatMessage } from './aina'
 import { investigate, runEventTallafocs, type TfEvent } from './tallafocs'
 import { SourceBook, imageTone, extractUrls, fetchPage, keywords, describeImage, readImageText, visionReady, searchIndexed, searchNews, searchWiki, type Source } from './search'
 
@@ -136,11 +136,18 @@ app.post('/api/agent', async (c) => {
       const q = keywords(core)
       if (q.split(' ').length >= 2 || !book.list.length) {
         const short = keywords(core, 5)
+        // Per a un rumor: es busca també en castellà (la consulta la tradueix SalamandraTA) i només amb els noms propis
+        const names = [...new Set(core.match(/\p{Lu}[\p{L}'’·-]{2,}/gu) ?? [])].slice(0, 4).join(' ')
+        const qEs = rumor ? (await translate(core.slice(0, 200), 'ca', 'es').catch(() => null)) : null
         const [indexed, news, more, es, wiki] = await Promise.all([
           searchIndexed(q), searchNews(q, 'ca', 5),
           rumor && short !== q ? Promise.all([searchIndexed(short), searchNews(short, 'ca', 4)]).then((r) => r.flat()) : Promise.resolve([]),
-          rumor ? searchNews(short, 'es', 4) : Promise.resolve([]), rumor ? searchWiki(short, 1) : Promise.resolve([]),
+          rumor ? searchNews(keywords(qEs ?? core, 6), 'es', 4) : Promise.resolve([]), rumor ? searchWiki(short, 1) : Promise.resolve([]),
         ])
+        // Poca premsa trobada: darrer intent només amb els noms propis (per exemple «Trump Barcelona»)
+        const few = [...news, ...more, ...es].length < 3 && names.split(' ').length >= 2 && names !== q
+        const wide = few ? (await Promise.all([searchNews(names, 'ca', 4), searchNews(names, 'es', 3)])).flat() : []
+        more.push(...wide)
         book.add([...indexed, ...news, ...more, ...es, ...wiki], onSource)
       }
       await send({ type: 'step', id: 'gather', label: 'Fonts reunides', status: 'done', detail: `${book.list.length} fonts` })
@@ -148,7 +155,8 @@ app.post('/api/agent', async (c) => {
       if (rumor && !body.tallafocs) {
         const heads = book.list.filter((x) => x.kind !== 'document').slice(0, 10).map((x) => `- ${x.title}`).join('\n')
         const v = heads ? await decide(`Afirmació: ${claimText.slice(0, 300)}\nTitulars trobats:\n${heads}`, 'Què diuen els titulars sobre l\'afirmació?', [...VERDICTS]) : { choice: VERDICTS[0], p: 1 }
-        if (v) await send({ type: 'stance', verdict: v.choice, p: v.p })
+        // Només es mostra si CatDecide n'està prou segur
+        if (v && v.p >= 0.6) await send({ type: 'stance', verdict: v.choice, p: v.p })
       }
 
       let content = ''
