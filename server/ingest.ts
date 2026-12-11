@@ -235,7 +235,7 @@ const GROUP_CHECK = process.env.GROUP_CHECK !== 'off'
 const MAX_GROUP_CHECKS = Number(process.env.MAX_GROUP_CHECKS ?? 6)
 
 // ───────────────────────── Pipeline
-export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number; translated?: number; rejected?: number }
+export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number; translated?: number; rejected?: number; positives?: number }
 
 async function fetchFeed(url: string): Promise<Parsed[]> {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' }, signal: AbortSignal.timeout(15000) })
@@ -441,7 +441,7 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
     if (o.enrich !== false) stats.located = await locateEvents(10)
 
     // 12. Fotos: si el feed no en portava, es llegeix la imatge principal de la pàgina de l'article
-    if (o.enrich !== false) { stats.hydrated = await hydrateEvents(8, 2); stats.images = await fillImages(12); stats.refined = await refineLocations(6) }
+    if (o.enrich !== false) { stats.hydrated = await hydrateEvents(8, 2); stats.images = await fillImages(12); stats.refined = await refineLocations(6); stats.positives = await markPositives(12) }
 
     await c.from('ingestion_jobs').update({ status: 'ok', stats, finished_at: new Date().toISOString() }).eq('id', job?.id)
     return stats
@@ -498,6 +498,24 @@ export async function hydrateEvents(limit: number, concurrency = 2, perEvent = 3
   })
   return done
 }
+
+/** CatDecide decideix si una notícia publicada és una bona notícia (categoria «Positives»). */
+export async function markPositives(limit: number): Promise<number> {
+  if (!ainaReady()) return 0
+  const c = await db()
+  const { data: events } = await c.from('events').select('id,title,summary').eq('status', 'published').not('summary', 'is', null)
+    .is('positive_checked_at', null).order('last_updated_at', { ascending: false }).limit(limit)
+  let positives = 0
+  await pool(events ?? [], 4, async (ev) => {
+    const d = await decide(`${ev.title}. ${String(ev.summary ?? '').slice(0, 400)}`, 'És una bona notícia? (un avenç, un èxit, una millora, una celebració o un fet esperançador)', ['Bona notícia', 'Notícia neutra', 'Mala notícia'])
+    if (!d) return
+    const yes = d.choice === 'Bona notícia' && d.p >= POSITIVE_SURE
+    await c.from('events').update({ is_positive: yes, positive_checked_at: new Date().toISOString(), positive_model: env.models.catdecide }).eq('id', ev.id)
+    if (yes) positives++
+  })
+  return positives
+}
+const POSITIVE_SURE = Number(process.env.POSITIVE_SURE ?? 0.7)
 
 /** Notícies publicades sense foto: es prova la imatge principal dels seus articles (enllaços directes al mitjà). */
 export async function fillImages(limit: number, concurrency = PIPELINE_CONCURRENCY): Promise<number> {

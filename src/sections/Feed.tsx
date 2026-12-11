@@ -1,11 +1,12 @@
 import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform, animate } from 'motion/react'
-import { ago, catName, CATEGORIES, cx, haptic, today, type FeedEvent } from '../lib/core'
+import { ago, catName, CATEGORIES, cx, haptic, POSITIVES, today, type FeedEvent } from '../lib/core'
 import { isSaved, useBookmarks, useFeed, useHidden, useToggleBookmark } from '../lib/data'
 import { useStore } from '../lib/store'
 import { Icon, IconButton, Loader, Reveal, Skeleton, Status, soft, spring } from '../components/ui'
 
 const SUBTITLES: Record<string, string> = {
+  positives: 'Avenços, èxits i fets esperançadors. Les tria el model CatDecide.',
   tot: 'Només notícies publicades per tres fonts independents o més.',
   'per-a-tu': 'L’actualitat dels temes que has triat.',
   politica: 'Govern, Parlament, partits i institucions.',
@@ -145,7 +146,7 @@ export default function Feed() {
   const sentinel = useRef<HTMLDivElement>(null)
 
   const events = useMemo(() => (feed.data?.pages.flat() ?? []).filter((e) => !hidden.has(e.id)), [feed.data, hidden])
-  const tabs: [string, string][] = [['tot', 'Tot'], ...(interests.length ? [['per-a-tu', 'Per a tu'] as [string, string]] : []), ...CATEGORIES]
+  const tabs: [string, string][] = [['tot', 'Tot'], ...(interests.length ? [['per-a-tu', 'Per a tu'] as [string, string]] : []), POSITIVES, ...CATEGORIES]
   const heading = filter === 'tot' ? 'Notícies' : tabs.find(([slug]) => slug === filter)?.[1] ?? 'Notícies'
 
   // Scroll infinit
@@ -189,8 +190,8 @@ export default function Feed() {
         <nav className="scroll sticky top-0 z-10 flex gap-6 overflow-x-auto border-b border-line bg-bg px-5 md:px-0" aria-label="Categories">
           {tabs.map(([slug, name]) => (
             <button key={slug} onClick={() => { haptic(); setFilter(slug); scroller.current?.scrollTo({ top: 0 }) }} aria-current={filter === slug}
-              className={cx('relative h-12 shrink-0 whitespace-nowrap text-[14px] font-bold tracking-tight', filter === slug ? 'text-fg' : 'text-muted')}>
-              {name}
+              className={cx('relative h-12 shrink-0 whitespace-nowrap text-[14px] font-bold tracking-tight', slug === 'positives' ? 'text-[#0e0e0c]' : filter === slug ? 'text-fg' : 'text-muted')}>
+              {slug === 'positives' ? <span className="positive-chip">{name}</span> : name}
               {filter === slug && <span className="absolute inset-x-0 bottom-0 h-[2px] bg-accent" />}
             </button>
           ))}

@@ -13,7 +13,13 @@ export function useFeed(filter: string) {
     queryFn: async ({ pageParam }) => {
       let q = supabase.from('event_feed').select('*').eq('status', 'published')
         .order('last_updated_at', { ascending: false }).range(pageParam, pageParam + PAGE - 1)
-      if (filter === 'per-a-tu' && interests.length) q = q.in('category_slug', interests)
+      const cats = interests.filter((i) => i !== 'positives')
+      if (filter === 'positives') q = q.eq('is_positive', true)
+      else if (filter === 'per-a-tu' && interests.length) {
+        if (!interests.includes('positives')) q = q.in('category_slug', cats)
+        else if (cats.length) q = q.or(`category_slug.in.(${cats.join(',')}),is_positive.eq.true`)
+        else q = q.eq('is_positive', true)
+      }
       else if (filter !== 'tot' && filter !== 'per-a-tu') q = q.eq('category_slug', filter)
       if (filter === 'tot' && lessLike.length) q = q.not('category_slug', 'in', `(${lessLike.join(',')})`)
       const { data, error } = await q

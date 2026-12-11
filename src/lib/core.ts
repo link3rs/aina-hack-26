@@ -14,7 +14,7 @@ export type FeedEvent = {
   id: string; title: string; summary: string | null; summary_model: string | null
   image_url: string | null; image_credit: string | null; category_slug: string | null
   status: string; verification_status: 'pendent' | 'en_curs' | 'sense_espurnes' | 'amb_espurnes' | 'no_concloent'
-  independent_sources: number; article_count: number; espurnes_count: number; tallafocs_version: number
+  independent_sources: number; article_count: number; espurnes_count: number; tallafocs_version: number; is_positive?: boolean
   first_seen_at: string; last_updated_at: string; published_at: string | null
   location_name: string | null; location_region: string | null; location_precision: string | null
   lat: number | null; lng: number | null
@@ -40,6 +40,8 @@ export const CATEGORIES: [string, string][] = [
   ['cultura', 'Cultura'], ['esports', 'Esports'], ['ciencia', 'Ciència i tecnologia'], ['medi-ambient', 'Medi ambient'],
   ['salut', 'Salut'], ['successos', 'Successos'],
 ]
+/** Categoria transversal: bones notícies, decidides per CatDecide. */
+export const POSITIVES: [string, string] = ['positives', 'Positives :)']
 export const catName = (slug: string | null) => CATEGORIES.find(([s]) => s === slug)?.[1] ?? 'Actualitat'
 
 export const VERIFICATION: Record<FeedEvent['verification_status'], string> = {

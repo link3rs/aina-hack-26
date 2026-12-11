@@ -81,6 +81,9 @@
 .tab-pane.is-active { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition: opacity .16s ease, transform .22s ease, visibility 0s; }
 @media (prefers-reduced-motion: reduce) { .tab-pane { transition: none; transform: none; } }
 .pt-safe { padding-top: env(safe-area-inset-top); }
+/* Positives :) — bloc groc amb text negre */
+.positive-block { background: #ffd60a; color: #0e0e0c; border-color: #ffd60a; }
+.positive-chip { display: inline-block; background: #ffd60a; color: #0e0e0c; padding: 5px 9px; line-height: 1; }
 .detail-cap { height: calc(env(safe-area-inset-top) + 48px); }
 .detail-hero { height: calc(env(safe-area-inset-top) + 48px + 75vw); }
 .detail-hero-img {

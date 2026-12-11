@@ -19,39 +19,54 @@ const isDark = () => document.documentElement.dataset.theme === 'dark'
 
 /** Les notícies que comparteixen exactament el mateix punt (mateix municipi o territori) es reparteixen
  *  en espiral al voltant, perquè es vegin totes. La primera es queda al punt real. */
-function spread(list: FeedEvent[]) {
+type Placed = { e: FeedEvent; lng: number; lat: number; n: number }
+function spread(list: FeedEvent[]): Placed[] {
   // L'ordre dins de cada punt és fix (per identificador): cada notícia surt sempre al mateix lloc,
   // sigui quina sigui l'àrea visible o l'ordre en què arribin les dades.
+  const sorted = [...list].sort((a, b) => (a.id < b.id ? -1 : 1))
+  const total = new Map<string, number>()
+  for (const e of sorted) total.set(`${e.lng},${e.lat}`, (total.get(`${e.lng},${e.lat}`) ?? 0) + 1)
   const seen = new Map<string, number>()
-  return [...list].sort((a, b) => (a.id < b.id ? -1 : 1)).map((e) => {
+  const out: Placed[] = []
+  for (const e of sorted) {
     const key = `${e.lng},${e.lat}`
     const i = seen.get(key) ?? 0
     seen.set(key, i + 1)
-    if (!i) return { e, lng: e.lng!, lat: e.lat! }
+    // Lloc exacte (un edifici, una plaça): totes les notícies són realment allà → un sol cercle amb el nombre.
+    if (e.location_precision === 'exacta') { if (!i) out.push({ e, lng: e.lng!, lat: e.lat!, n: total.get(key)! }); continue }
+    if (!i) { out.push({ e, lng: e.lng!, lat: e.lat!, n: 1 }); continue }
     const wide = e.location_precision === 'pais' || e.location_precision === 'regio' ? 6 : e.location_precision === 'comarca' ? 2.5 : 1
     const r = 0.011 * wide * Math.sqrt(i), a = i * 2.39996
-    return { e, lng: e.lng! + (r * Math.cos(a)) / Math.cos((e.lat! * Math.PI) / 180), lat: e.lat! + r * Math.sin(a) }
-  })
+    out.push({ e, lng: e.lng! + (r * Math.cos(a)) / Math.cos((e.lat! * Math.PI) / 180), lat: e.lat! + r * Math.sin(a), n: 1 })
+  }
+  return out
 }
 
 function install(map: MlMap) {
   if (map.getSource('events')) return
   const ink = INK[isDark() ? 'dark' : 'light']
-  map.addSource('events', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterRadius: 14, clusterMinPoints: 12, clusterMaxZoom: 17 })
+  map.addSource('events', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterRadius: 14, clusterMinPoints: 12, clusterMaxZoom: 17, clusterProperties: { total: ['+', ['get', 'n']] } })
   map.addLayer({ id: 'clusters', type: 'circle', source: 'events', filter: ['has', 'point_count'], paint: {
-    'circle-color': ink.fg, 'circle-radius': ['step', ['get', 'point_count'], 15, 5, 20, 15, 26], 'circle-stroke-width': 2, 'circle-stroke-color': ink.bg,
+    'circle-color': ink.fg, 'circle-radius': ['step', ['get', 'total'], 15, 5, 20, 15, 26], 'circle-stroke-width': 2, 'circle-stroke-color': ink.bg,
   } })
   map.addLayer({ id: 'cluster-count', type: 'symbol', source: 'events', filter: ['has', 'point_count'], layout: {
-    'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-allow-overlap': true,
+    'text-field': ['to-string', ['get', 'total']], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-allow-overlap': true,
   }, paint: { 'text-color': ink.bg } })
   // Ubicacions aproximades (regió/país): anell buit en lloc de punt ple.
   map.addLayer({ id: 'points', type: 'circle', source: 'events', filter: ['!', ['has', 'point_count']], paint: {
-    'circle-radius': ['interpolate', ['linear'], ['zoom'], 5, ['case', ['get', 'approx'], 5, 4], 10, ['case', ['get', 'approx'], 9, 7]],
-    'circle-color': ['case', ['>', ['get', 'espurnes'], 0], ACCENT, ink.fg],
+    // El zoom ha d'anar a dalt de tot de l'expressió (norma de MapLibre)
+    'circle-radius': ['interpolate', ['linear'], ['zoom'],
+      5, ['case', ['>', ['get', 'n'], 1], ['step', ['get', 'n'], 11, 5, 14, 10, 17], ['get', 'approx'], 5, 4],
+      10, ['case', ['>', ['get', 'n'], 1], ['step', ['get', 'n'], 12, 5, 15, 10, 18], ['get', 'approx'], 9, 7]],
+    'circle-color': ['case', ['>', ['get', 'n'], 1], ink.fg, ['>', ['get', 'espurnes'], 0], ACCENT, ink.fg],
     'circle-opacity': ['case', ['get', 'approx'], 0.12, 1],
     'circle-stroke-width': 2,
     'circle-stroke-color': ['case', ['get', 'approx'], ['case', ['>', ['get', 'espurnes'], 0], ACCENT, ink.fg], ink.bg],
   } })
+  // Diverses notícies al mateix lloc exacte: el nombre dins del cercle
+  map.addLayer({ id: 'stack-count', type: 'symbol', source: 'events', filter: ['all', ['!', ['has', 'point_count']], ['>', ['get', 'n'], 1]], layout: {
+    'text-field': ['to-string', ['get', 'n']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-allow-overlap': true,
+  }, paint: { 'text-color': ink.bg } })
 }
 
 setWorkerUrl(workerUrl)
@@ -82,10 +97,10 @@ export default function MapView() {
     setEvents(list)
     const placed = spread(list)
     const vb = mapRef.current?.getBounds()
-    setInView(vb ? placed.filter((p) => vb.contains([p.lng, p.lat])).length : list.length)
+    setInView(vb ? placed.filter((p) => vb.contains([p.lng, p.lat])).reduce((sum, p) => sum + p.n, 0) : list.length)
     ;(mapRef.current?.getSource('events') as GeoJSONSource | undefined)?.setData({
       type: 'FeatureCollection',
-      features: placed.map(({ e, lng, lat }) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] }, properties: { id: e.id, k: `${e.lng},${e.lat}`, espurnes: e.espurnes_count, approx: e.location_precision === 'pais' || e.location_precision === 'regio' } })),
+      features: placed.map(({ e, lng, lat, n }) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] }, properties: { id: e.id, k: `${e.lng},${e.lat}`, n, espurnes: e.espurnes_count, approx: e.location_precision === 'pais' || e.location_precision === 'regio' } })),
     })
   }
 
@@ -120,8 +135,12 @@ export default function MapView() {
     map.on('style.load', () => { install(map); render(eventsRef.current); void load() })
     map.on('moveend', () => { clearTimeout(t); t = window.setTimeout(load, 250) })
     map.on('click', 'points', (e: MapLayerMouseEvent) => {
-      const id = e.features?.[0]?.properties?.id
+      const props = e.features?.[0]?.properties
+      const id = props?.id
       const ev = eventsRef.current.find((x) => x.id === id)
+      // Diverses notícies al mateix lloc exacte: es llisten totes
+      const same = ev && props?.n > 1 ? eventsRef.current.filter((x) => x.location_precision === 'exacta' && `${x.lng},${x.lat}` === props!.k) : null
+      if (ev && same) { haptic(); setPicked(same); map.easeTo({ center: [ev.lng!, ev.lat!], offset: [0, -90], duration: reducedMotion() ? 0 : 500 }); return }
       if (ev) { haptic(); setPicked([ev]); map.easeTo({ center: [ev.lng!, ev.lat!], offset: [0, -90], duration: reducedMotion() ? 0 : 500 }) }
     })
     map.on('click', 'clusters', async (e: MapLayerMouseEvent) => {
@@ -136,7 +155,8 @@ export default function MapView() {
       // Diverses notícies del mateix lloc: es llisten totes.
       if (coords.size === 1 || map.getZoom() >= 12.5) {
         const ids = new Set(leaves.map((l) => l.properties!.id))
-        setPicked(eventsRef.current.filter((x) => ids.has(x.id)))
+        const stacks = new Set(leaves.filter((l) => l.properties!.n > 1).map((l) => l.properties!.k as string))
+        setPicked(eventsRef.current.filter((x) => ids.has(x.id) || (x.location_precision === 'exacta' && stacks.has(`${x.lng},${x.lat}`))))
         map.easeTo({ center, offset: [0, -90], duration: reducedMotion() ? 0 : 500 })
       } else {
         const zoom = await src.getClusterExpansionZoom(clusterId)
