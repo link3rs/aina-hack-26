@@ -1,0 +1,352 @@
+import { XMLParser } from 'fast-xml-parser'
+import { db, env } from './db'
+import { ainaReady, chatJson, translate } from './aina'
+import { AGENCIES, CATEGORY_KEYWORDS, PLACES, SOURCES, type Place } from './catalog'
+
+const UA = 'Mozilla/5.0 (compatible; VeuDelPobleBot/0.1; +https://veu.link3rs.com)'
+const WINDOW_H = 72
+const MIN_INDEPENDENT = 3
+const SIM_THRESHOLD = Number(process.env.CLUSTER_THRESHOLD ?? 0.3)
+
+// ───────────────────────── Text
+const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', laquo: '«', raquo: '»', hellip: '…', middot: '·', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', ndash: '–', mdash: '—', euro: '€' }
+export function decodeEntities(s: string) {
+  return s
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&([a-z]+);/gi, (m, n) => ENT[n.toLowerCase()] ?? m)
+}
+export function stripHtml(html: string) {
+  return decodeEntities(html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
+}
+
+const STOP = new Set(('el la els les un una uns unes de del dels al als a amb per que què i o en es se s no ni és son són ha han hi ho va van ser fer fa com més mes pero però si ja molt tot tots aquest aquesta aquests seu seva seus sobre entre fins des després abans durant contra sense també quan on qui cap any anys dia dies avui ahir demà nou nova pot poden vol dir diu segons ' +
+  'los las unos unas y con por para su sus lo le les este esta estos como mas más muy sin tras desde hasta hay fue han ser son está están año años hoy ayer dice según tiene puede cuando donde quien todo todos').split(' '))
+
+const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+function stems(text: string): string[] {
+  return norm(text).split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w) && !/^\d{1,2}$/.test(w)).map((w) => w.slice(0, 6))
+}
+
+function detectLanguage(text: string, fallback: string): string {
+  const t = ` ${text.toLowerCase()} `
+  const count = (words: string[]) => words.reduce((n, w) => n + (t.split(w).length - 1), 0)
+  const ca = count([' amb ', ' els ', ' i ', ' és ', ' aquest', ' per a ', ' què ', "l'", ' seva ', ' dels ', 'ç'])
+  const es = count([' con ', ' los ', ' y ', ' es ', ' este ', ' para ', ' qué ', ' su ', ' las ', 'ñ', ' del '])
+  if (ca + es < 3) return fallback
+  return ca >= es ? 'ca' : 'es'
+}
+
+// ───────────────────────── RSS
+const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text', processEntities: true, htmlEntities: true })
+const text = (v: unknown): string => (v == null ? '' : typeof v === 'object' ? String((v as Record<string, unknown>)['#text'] ?? '') : String(v))
+const arr = <T,>(v: T | T[] | undefined): T[] => (v == null ? [] : Array.isArray(v) ? v : [v])
+
+type Parsed = { url: string; title: string; description: string; content: string; image_url: string | null; author: string | null; tags: string[]; published_at: string }
+
+function pickImage(item: Record<string, unknown>, html: string): string | null {
+  const candidates: unknown[] = [
+    ...arr(item['media:content'] as object), ...arr(item['media:thumbnail'] as object), ...arr(item.enclosure as object),
+    ...arr((item['media:group'] as Record<string, unknown> | undefined)?.['media:content'] as object),
+  ]
+  for (const c of candidates) {
+    const o = c as Record<string, string>
+    const url = o?.['@_url']
+    const type = o?.['@_type'] ?? o?.['@_medium'] ?? ''
+    if (url && !/video|audio/.test(type)) return url
+  }
+  const m = html.match(/<img[^>]+src=["']([^"']+)["']/i)
+  return m ? decodeEntities(m[1]) : null
+}
+
+function parseFeed(body: string): Parsed[] {
+  const doc = xml.parse(body)
+  const items = arr(doc?.rss?.channel?.item ?? doc?.feed?.entry ?? doc?.['rdf:RDF']?.item) as Record<string, unknown>[]
+  const out: Parsed[] = []
+  for (const it of items) {
+    const links = arr(it.link as unknown)
+    const link = links.map((l) => (typeof l === 'string' ? l : (l as Record<string, string>)['@_href'] ?? text(l))).find(Boolean) ?? text(it.guid)
+    const title = stripHtml(text(it.title))
+    const rawDesc = text(it.description ?? it.summary)
+    const rawContent = text(it['content:encoded'] ?? it.content)
+    const date = new Date(text(it.pubDate ?? it.published ?? it.updated ?? it['dc:date']))
+    if (!link || !/^https?:/.test(link) || !title || Number.isNaN(date.getTime())) continue
+    out.push({
+      url: link.trim().split('#')[0],
+      title,
+      description: stripHtml(rawDesc).slice(0, 600),
+      content: stripHtml(rawContent).slice(0, 6000),
+      image_url: pickImage(it, rawContent + rawDesc),
+      author: stripHtml(text(it['dc:creator'] ?? (it.author as Record<string, unknown>)?.name ?? it.author)).slice(0, 120) || null,
+      tags: arr(it.category as unknown).map((c) => stripHtml(text(c))).filter(Boolean).slice(0, 8),
+      published_at: date.toISOString(),
+    })
+  }
+  return out
+}
+
+function detectAgency(a: Parsed): string | null {
+  const probe = `${a.author ?? ''} | ${a.description.slice(0, 160)} | ${a.content.slice(0, 200)} | ${a.content.slice(-120)}`
+  for (const [name, re] of AGENCIES) if (re.test(probe)) return name
+  return null
+}
+
+// ───────────────────────── Classificació i geolocalització
+export function classify(textBlob: string, title: string): string {
+  const t = ` ${norm(title)} ${norm(title)} ${norm(title)} ${norm(textBlob)} `
+  let best = 'societat'
+  let bestScore = 0
+  for (const [slug, words] of Object.entries(CATEGORY_KEYWORDS)) {
+    let score = 0
+    for (const w of words) score += t.split(norm(w)).length - 1
+    if (score > bestScore) { best = slug; bestScore = score }
+  }
+  return best
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const placeRes = PLACES.map((p) => ({ p, re: new RegExp(`(?<![\\p{L}])(${[p.name, ...(p.alt ?? [])].map(escapeRe).join('|')})(?![\\p{L}])`, 'gu') }))
+const CLUB_CITIES = new Set(['Barcelona', 'Girona', 'Madrid', 'València', 'Sevilla', 'Bilbao'])
+
+export function locate(articles: { title: string; description: string | null }[], category: string): Place | null {
+  let best: Place | null = null
+  let bestScore = 0
+  for (const { p, re } of placeRes) {
+    if (category === 'esports' && CLUB_CITIES.has(p.name)) continue
+    let score = 0
+    for (const a of articles) {
+      score += (a.title.match(re)?.length ?? 0) * 3 + ((a.description ?? '').match(re)?.length ?? 0)
+    }
+    if (p.precision === 'municipi') score *= 1.2
+    if (score > bestScore) { best = p; bestScore = score }
+  }
+  return bestScore >= 3 ? best : null
+}
+
+// ───────────────────────── Agrupació
+type Art = {
+  id: string; source_id: string; url: string; title: string; description: string | null; content: string | null
+  image_url: string | null; language: string; origin_agency: string | null; published_at: string; tags: string[]
+}
+type Vec = Map<string, number>
+
+function vectorize(arts: Art[]): Vec[] {
+  const docs = arts.map((a) => [...stems(a.title), ...stems(a.title), ...stems((a.description ?? '').slice(0, 300))])
+  const df = new Map<string, number>()
+  for (const d of docs) for (const s of new Set(d)) df.set(s, (df.get(s) ?? 0) + 1)
+  return docs.map((d) => {
+    const v: Vec = new Map()
+    for (const s of d) v.set(s, (v.get(s) ?? 0) + 1)
+    let len = 0
+    for (const [s, tf] of v) {
+      const w = (1 + Math.log(tf)) * Math.log(1 + arts.length / (df.get(s) ?? 1))
+      v.set(s, w); len += w * w
+    }
+    len = Math.sqrt(len) || 1
+    for (const [s, w] of v) v.set(s, w / len)
+    return v
+  })
+}
+function cosine(a: Vec, b: Vec) {
+  if (a.size > b.size) [a, b] = [b, a]
+  let dot = 0
+  for (const [s, w] of a) { const o = b.get(s); if (o) dot += w * o }
+  return dot
+}
+
+function cluster(arts: Art[]): number[][] {
+  const vecs = vectorize(arts)
+  const titleSets = arts.map((a) => new Set(stems(a.title)))
+  const parent = arts.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+  for (let i = 0; i < arts.length; i++) {
+    for (let j = i + 1; j < arts.length; j++) {
+      if (Math.abs(Date.parse(arts[i].published_at) - Date.parse(arts[j].published_at)) > 48 * 3600_000) continue
+      const sim = cosine(vecs[i], vecs[j])
+      if (sim < SIM_THRESHOLD) continue
+      let shared = 0
+      for (const s of titleSets[i]) if (titleSets[j].has(s)) shared++
+      if (shared >= 2 || sim >= 0.6) parent[find(i)] = find(j)
+    }
+  }
+  const groups = new Map<number, number[]>()
+  arts.forEach((_, i) => { const r = find(i); groups.set(r, [...(groups.get(r) ?? []), i]) })
+  return [...groups.values()]
+}
+
+// ───────────────────────── Pipeline
+export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number }
+
+async function fetchFeed(url: string): Promise<Parsed[]> {
+  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' }, signal: AbortSignal.timeout(15000) })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return parseFeed(await res.text())
+}
+
+export async function runIngestion(): Promise<IngestStats> {
+  const c = await db()
+  const stats: IngestStats = { feeds_ok: 0, feeds_error: 0, articles_new: 0, events_new: 0, events_updated: 0, events_published: 0, enriched: 0 }
+  const { data: job } = await c.from('ingestion_jobs').insert({}).select('id').single()
+  try {
+    // 1. Fonts i nomenclàtor
+    await c.from('sources').upsert(SOURCES, { onConflict: 'domain', ignoreDuplicates: true })
+    await c.from('locations').upsert(
+      PLACES.map((p) => ({ name: p.name, region: p.region ?? null, country: p.country, precision: p.precision, geom: `SRID=4326;POINT(${p.lng} ${p.lat})` })),
+      { onConflict: 'name,country', ignoreDuplicates: true },
+    )
+    const { data: sources } = await c.from('sources').select('*').eq('active', true)
+    const { data: locs } = await c.from('locations').select('id,name,country')
+    const locId = new Map((locs ?? []).map((l) => [`${l.name}|${l.country}`, l.id as string]))
+    const sourceById = new Map((sources ?? []).map((s) => [s.id as string, s]))
+
+    // 2. Descobriment i extracció
+    const since = Date.now() - WINDOW_H * 3600_000
+    await Promise.all((sources ?? []).map(async (s) => {
+      try {
+        const items = (await fetchFeed(s.feed_url)).filter((i) => Date.parse(i.published_at) > since && Date.parse(i.published_at) < Date.now() + 3600_000)
+        const rows = items.map((i) => ({
+          source_id: s.id, ...i, origin_agency: detectAgency(i),
+          language: detectLanguage(`${i.title} ${i.description}`, s.language),
+        }))
+        if (rows.length) {
+          const { data, error } = await c.from('articles').upsert(rows, { onConflict: 'url', ignoreDuplicates: true }).select('id')
+          if (error) throw new Error(error.message)
+          stats.articles_new += data?.length ?? 0
+        }
+        stats.feeds_ok++
+        await c.from('sources').update({ last_fetched_at: new Date().toISOString(), last_error: null }).eq('id', s.id)
+      } catch (e) {
+        stats.feeds_error++
+        await c.from('sources').update({ last_error: String((e as Error).message).slice(0, 300) }).eq('id', s.id)
+      }
+    }))
+
+    // 3-5. Duplicats, agrupació i recompte de fonts independents
+    const { data: recent } = await c.from('articles')
+      .select('id,source_id,url,title,description,content,image_url,language,origin_agency,published_at,tags')
+      .gte('published_at', new Date(since).toISOString()).order('published_at', { ascending: true }).limit(3000)
+    const arts = (recent ?? []) as Art[]
+    const mapped = new Map<string, string>()
+    for (let i = 0; i < arts.length; i += 300) {
+      const { data } = await c.from('event_articles').select('event_id,article_id').in('article_id', arts.slice(i, i + 300).map((a) => a.id))
+      for (const r of data ?? []) mapped.set(r.article_id, r.event_id)
+    }
+
+    const touched = new Set<string>()
+    for (const group of cluster(arts)) {
+      if (group.length < 2) continue
+      const members = group.map((i) => arts[i])
+      const tally = new Map<string, number>()
+      for (const m of members) { const e = mapped.get(m.id); if (e) tally.set(e, (tally.get(e) ?? 0) + 1) }
+      let eventId = [...tally.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
+      const fresh = members.filter((m) => !mapped.has(m.id))
+      if (!fresh.length) continue
+      if (!eventId) {
+        const lead = members.find((m) => m.language === 'ca') ?? members[0]
+        const { data: ev, error } = await c.from('events')
+          .insert({ title: lead.title, first_seen_at: members[0].published_at, last_updated_at: members[members.length - 1].published_at })
+          .select('id').single()
+        if (error || !ev) continue
+        eventId = ev.id as string
+        stats.events_new++
+      } else stats.events_updated++
+      await c.from('event_articles').upsert(fresh.map((m) => ({ event_id: eventId, article_id: m.id })), { onConflict: 'article_id', ignoreDuplicates: true })
+      for (const m of fresh) mapped.set(m.id, eventId)
+      touched.add(eventId)
+    }
+
+    // 6, 11, 12. Classificació, geolocalització i publicació
+    for (const eventId of touched) {
+      const { data: ev } = await c.from('events').select('*').eq('id', eventId).single()
+      const { data: links } = await c.from('event_articles').select('articles(*)').eq('event_id', eventId)
+      const members = ((links ?? []).map((l) => l.articles as unknown as Art)).filter(Boolean).sort((a, b) => a.published_at.localeCompare(b.published_at))
+      if (!ev || !members.length) continue
+      const keys = new Set(members.map((m) => m.origin_agency ?? sourceById.get(m.source_id)?.owner_group ?? m.source_id))
+      const blob = members.map((m) => `${m.title}. ${m.description ?? ''} ${m.tags.join(' ')}`).join(' ')
+      const category = ev.category_slug ?? classify(blob, members.map((m) => m.title).join(' '))
+      const place = ev.location_id ? null : locate(members, category)
+      const withImage = members.find((m) => m.image_url && m.language === 'ca') ?? members.find((m) => m.image_url)
+      const publish = ev.status === 'pending' && keys.size >= MIN_INDEPENDENT
+      const grew = members.length > ev.article_count
+      await c.from('events').update({
+        category_slug: category,
+        location_id: ev.location_id ?? (place ? locId.get(`${place.name}|${place.country}`) ?? null : null),
+        image_url: ev.image_url ?? withImage?.image_url ?? null,
+        image_credit: ev.image_credit ?? (withImage ? sourceById.get(withImage.source_id)?.name ?? null : null),
+        article_count: members.length,
+        independent_sources: keys.size,
+        last_updated_at: members[members.length - 1].published_at,
+        ...(publish ? { status: 'published', published_at: new Date().toISOString() } : {}),
+      }).eq('id', eventId)
+      if (publish) {
+        stats.events_published++
+        await c.from('revisions').insert({ event_id: eventId, kind: 'publicacio', note: `Publicada amb ${keys.size} fonts independents (${members.length} articles).` })
+      } else if (ev.status === 'published' && grew) {
+        await c.from('revisions').insert({ event_id: eventId, kind: 'noves_fonts', note: `S'hi han afegit articles nous: ${members.length} articles de ${keys.size} fonts independents.` })
+        await notifySavers(eventId, 'saved_updates', 'Actualització d’una notícia guardada', ev.title)
+      }
+    }
+
+    // 10. Titulars i resums (només amb models AINA; sense clau, queden pendents)
+    stats.enriched = await enrichEvents(8)
+
+    await c.from('ingestion_jobs').update({ status: 'ok', stats, finished_at: new Date().toISOString() }).eq('id', job?.id)
+    return stats
+  } catch (e) {
+    await c.from('ingestion_jobs').update({ status: 'error', stats, error: String((e as Error).message), finished_at: new Date().toISOString() }).eq('id', job?.id)
+    throw e
+  }
+}
+
+export async function notifySavers(eventId: string, pref: string, title: string, body: string) {
+  const c = await db()
+  // El backend no pot llegir bookmarks aliens (RLS); la funció SQL fa el fan-out respectant preferències.
+  await c.rpc('notify_event_savers', { p_event: eventId, p_pref: pref, p_title: title, p_body: body })
+}
+
+const CATS = Object.keys(CATEGORY_KEYWORDS)
+
+/** Genera titular neutral i resum multi-font amb ALIA. */
+export async function enrichEvents(limit: number): Promise<number> {
+  const c = await db()
+  const { data: events } = await c.from('events').select('id,title,category_slug')
+    .eq('status', 'published').is('summary', null).order('last_updated_at', { ascending: false }).limit(limit)
+  let done = 0
+  for (const ev of events ?? []) {
+    const { data: links } = await c.from('event_articles').select('articles(title,description,language,sources(name))').eq('event_id', ev.id)
+    const arts = (links ?? []).map((l) => l.articles as unknown as { title: string; description: string | null; language: string; sources: { name: string } })
+    if (!ainaReady()) {
+      // Sense models: com a mínim tradueix… res. No inventem resums; només garantim titular en català si n'hi ha.
+      continue
+    }
+    try {
+      const corpus = arts.slice(0, 8).map((a, i) => `[${i + 1}] ${a.sources?.name}: ${a.title}. ${a.description ?? ''}`).join('\n')
+      const out = await chatJson<{ titular?: string; resum?: string; categoria?: string }>([
+        { role: 'system', content: 'Ets l\'editor de Veu del Poble, un servei català de contrast informatiu. Escrius en català, amb to neutral i sense opinions. Només fas servir fets presents a les fonts proporcionades. Si les fonts discrepen, ho dius explícitament sense resoldre-ho.' },
+        { role: 'user', content: `Fonts sobre un mateix esdeveniment:\n${corpus}\n\nRetorna NOMÉS un JSON amb aquesta forma:\n{"titular": "titular informatiu i neutral, màxim 110 caràcters", "resum": "resum de 2 a 4 frases basat en les fonts", "categoria": "una de: ${CATS.join(', ')}"}` },
+      ], { model: env.models.alia, maxTokens: 500 })
+      if (!out?.resum) continue
+      await c.from('events').update({
+        title: out.titular?.slice(0, 160) || ev.title,
+        summary: out.resum,
+        summary_model: env.models.alia,
+        ...(out.categoria && CATS.includes(out.categoria) ? { category_slug: out.categoria } : {}),
+      }).eq('id', ev.id)
+      await c.from('revisions').insert({ event_id: ev.id, kind: 'resum', note: `Resum generat a partir de ${arts.length} articles amb ${env.models.alia}.` })
+      done++
+    } catch (e) {
+      console.error('[enrich]', (e as Error).message)
+      break
+    }
+  }
+  // Titulars en castellà sense resum: tradueix-los amb SalamandraTA.
+  if (ainaReady()) {
+    const { data: es } = await c.from('events').select('id,title').eq('status', 'published').is('summary', null).limit(10)
+    for (const ev of es ?? []) {
+      if (detectLanguage(ev.title, 'ca') !== 'es') continue
+      const t = await translate(ev.title, 'es', 'ca')
+      if (t) await c.from('events').update({ title: t.slice(0, 160) }).eq('id', ev.id)
+    }
+  }
+  return done
+}
