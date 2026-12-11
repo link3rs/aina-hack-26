@@ -6,12 +6,71 @@ import { useStore, type NotifyPrefs } from '../lib/store'
 import { Button, Icon, IconButton, Loader, Sheet, Status } from '../components/ui'
 import { InterestPicker, requestLocation, ThemePicker } from './Onboarding'
 
-export default function Panels() {
+function Row({ icon, label, hint, onClick, accent, current }: { icon: string; label: string; hint?: string | number; onClick: () => void; accent?: boolean; current?: boolean }) {
+  return (
+    <button onClick={() => { haptic(); onClick() }} aria-current={current ? 'page' : undefined} className={cx('flex h-[54px] w-full items-center gap-3.5 border-b border-line text-left text-[16px] font-bold tracking-tight', accent && 'text-accent')}>
+      <Icon name={icon} size={20} /><span className="flex-1">{label}</span>
+      {hint !== undefined && hint !== 0 && hint !== '' && <span className="num label bg-accent px-1.5 py-1 text-[#0e0e0c]">{hint}</span>}
+      {current ? <span className="h-2 w-2 bg-accent" /> : <Icon name="arrow" size={16} className="text-muted" />}
+    </button>
+  )
+}
+
+/** Menú general (hamburguesa de la capçalera). */
+function MainMenu() {
+  const { section, isAdmin, go, set } = useStore()
+  return (
+    <div className="px-5 pb-10">
+      <div className="border-t border-line">
+        <Row icon="noticies" label="Notícies" current={section === 'noticies'} onClick={() => go('noticies')} />
+        <Row icon="mapa" label="Mapa" current={section === 'mapa'} onClick={() => go('mapa')} />
+        <Row icon="agent" label="Agent" current={section === 'agent'} onClick={() => go('agent')} />
+      </div>
+      <H>Aparença</H><ThemePicker />
+      <div className="mt-8 border-t border-line">
+        <Row icon="settings" label="Preferències" onClick={() => set({ panel: 'perfil' })} />
+        <Row icon="flag" label="Informa d’un error" onClick={() => useStore.getState().needAuth() && set({ panel: null, report: { kind: 'app', label: 'Problema amb l’aplicació' } })} />
+        {isAdmin && <Row icon="out" label="Panell d’administració" onClick={() => { location.href = '/admin' }} />}
+      </div>
+      <p className="label mt-8 text-muted">Veu del Poble / Models AINA · BSC</p>
+    </div>
+  )
+}
+
+/** Menú personal (botó Perfil de la barra inferior). */
+function AccountMenu({ unread }: { unread: number }) {
+  const { user, set, go, toast } = useStore()
+  const { data: bookmarks } = useBookmarks()
+  const auth = (fn: () => void) => () => { if (useStore.getState().needAuth()) fn() }
+  return (
+    <div className="px-5 pb-10 pt-4">
+      {user ? (
+        <div className="pb-5"><p className="label text-muted">Compte</p><p className="headline mt-2 break-all text-[22px]">{user.email}</p></div>
+      ) : (
+        <div className="mb-5 border border-line p-4">
+          <p className="text-[15px] leading-snug">Inicia sessió per guardar notícies, investigacions i converses.</p>
+          <Button className="mt-3 w-full" onClick={() => set({ panel: 'auth' })}>Inicia sessió o registra’t</Button>
+        </div>
+      )}
+      <div className="border-t border-line">
+        <Row icon="bookmark" label="Guardats" hint={user ? bookmarks?.length : undefined} onClick={auth(() => set({ panel: 'arxiu' }))} />
+        <Row icon="history" label="Converses" onClick={auth(() => { go('agent'); set({ panel: 'historial' }) })} />
+        <Row icon="bell" label="Notificacions" hint={unread} onClick={auth(() => set({ panel: 'notificacions' }))} />
+        <Row icon="settings" label="Compte i preferències" onClick={() => set({ panel: 'perfil' })} />
+        {user && <Row icon="out" label="Tanca la sessió" onClick={async () => { await supabase.auth.signOut(); toast('Sessió tancada'); set({ panel: null }) }} />}
+      </div>
+    </div>
+  )
+}
+
+export default function Panels({ unread = 0 }: { unread?: number }) {
   const panel = useStore((s) => s.panel)
   const set = useStore((s) => s.set)
   const close = () => set({ panel: null })
   return (
     <>
+      <Sheet open={panel === 'menu'} onClose={close} title="Menú"><MainMenu /></Sheet>
+      <Sheet open={panel === 'compte'} onClose={close} title="Perfil"><AccountMenu unread={unread} /></Sheet>
       <Sheet open={panel === 'auth'} onClose={close} title="Accés" z={75}><Auth /></Sheet>
       <Sheet open={panel === 'arxiu'} onClose={close} title="Arxiu" full><Arxiu /></Sheet>
       <Sheet open={panel === 'perfil'} onClose={close} title="Perfil i configuració" full><Perfil /></Sheet>

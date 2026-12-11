@@ -97,6 +97,8 @@ export default function Agent() {
   }
   useEffect(() => { if (openConversation) { void loadConversation(openConversation); set({ openConversation: null }) } }, [openConversation])
   useEffect(() => { if (!user) reset() }, [user?.id])
+  const panel = useStore((s) => s.panel)
+  useEffect(() => { if (panel === 'historial') { setHistory(true); set({ panel: null }) } }, [panel])
 
   const patchLast = (fn: (m: Msg) => Msg) => setMessages((list) => list.map((m, i) => (i === list.length - 1 ? fn(m) : m)))
 

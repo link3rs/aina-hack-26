@@ -96,8 +96,8 @@ export default function Onboarding() {
       <div className="pb-safe px-6">
         <div className="mx-auto flex max-w-xl items-center gap-4 py-5">
           <div className="flex gap-1.5">{[0, 1, 2].map((i) => <motion.span key={i} animate={{ width: i === step ? 28 : 8, backgroundColor: i === step ? 'var(--accent)' : 'var(--line)' }} className="h-[3px]" transition={spring} />)}</div>
-          {step > 0 && <button className="label ml-auto text-muted" onClick={finish}>Omet</button>}
-          <Button onClick={next} className={step === 0 ? 'ml-auto' : ''}>{step === 2 ? 'Comença' : 'Continua'}<Icon name="arrow" size={18} /></Button>
+          <button className="label ml-auto py-3 text-muted" onClick={finish}>Omet</button>
+          <Button onClick={next}>{step === 2 ? 'Comença' : 'Continua'}<Icon name="arrow" size={18} /></Button>
         </div>
       </div>
     </motion.div>

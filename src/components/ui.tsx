@@ -17,6 +17,7 @@ const paths: Record<string, ReactNode> = {
   share: <><path d="M12 15V3.500M7.500 8 12 3.500 16.500 8" /><path d="M5 12.500V20h14v-7.500" /></>,
   more: <><rect x="4.200" y="11" width="2" height="2" /><rect x="11" y="11" width="2" height="2" /><rect x="17.800" y="11" width="2" height="2" /></>,
   close: <path d="M5 5l14 14M19 5 5 19" />,
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   back: <path d="M14.500 5 7.500 12l7 7" />,
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
   up: <path d="M12 19V5M6 11l6-6 6 6" />,

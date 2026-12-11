@@ -122,6 +122,12 @@ export default function App() {
           <span className="text-[11px] font-bold tracking-tight md:text-[14px]">{label}</span>
         </button>
       ))}
+      {id === 'nav-bottom' && (
+        <button onClick={() => { haptic(); set({ panel: 'compte' }) }} aria-haspopup="dialog" className="relative flex h-full flex-1 flex-col items-center justify-center gap-1 text-muted">
+          <span className="relative"><Icon name="user" size={21} />{unread > 0 && <span className="absolute -right-1.5 -top-0.5 h-2 w-2 bg-accent" />}</span>
+          <span className="text-[11px] font-bold tracking-tight">Perfil</span>
+        </button>
+      )}
     </nav>
   )
 
@@ -134,13 +140,11 @@ export default function App() {
               Veu del Poble<span className="h-2 w-2 bg-accent" />
             </button>
             {nav('hidden h-[52px] md:flex', 'nav-top')}
-            <div className="flex">
-              <IconButton icon="archive" label="Arxiu" onClick={() => useStore.getState().needAuth() && set({ panel: 'arxiu' })} />
-              <div className="relative">
-                <IconButton icon="bell" label="Notificacions" onClick={() => useStore.getState().needAuth() && set({ panel: 'notificacions' })} />
-                {unread > 0 && <span className="pointer-events-none absolute right-2 top-2 h-2 w-2 bg-accent" />}
-              </div>
-              <IconButton icon="user" label="Perfil i configuració" onClick={() => set({ panel: 'perfil' })} />
+            <div className="flex items-center">
+              <button onClick={() => { haptic(); set({ panel: 'compte' }) }} className="relative hidden h-[52px] items-center gap-2 px-4 text-[14px] font-bold tracking-tight text-muted md:flex">
+                <Icon name="user" size={21} />Perfil{unread > 0 && <span className="absolute right-2 top-3.5 h-2 w-2 bg-accent" />}
+              </button>
+              <IconButton icon="menu" label="Menú" onClick={() => { haptic(); set({ panel: 'menu' }) }} />
             </div>
           </div>
         </header>
@@ -163,7 +167,7 @@ export default function App() {
       </div>
 
       <AnimatePresence>{detail && <EventDetail key={detail.id} id={detail.id} focus={detail.focus} preview={detail.preview} />}</AnimatePresence>
-      <Panels />
+      <Panels unread={unread} />
       <ContextMenu />
       <ReportSheet />
       <Toasts />

@@ -4,7 +4,7 @@ import type { User } from '@supabase/supabase-js'
 import type { FeedEvent, ReportTarget } from './core'
 
 export type Section = 'noticies' | 'mapa' | 'agent'
-export type Panel = 'arxiu' | 'perfil' | 'notificacions' | 'auth' | 'historial' | null
+export type Panel = 'arxiu' | 'perfil' | 'notificacions' | 'auth' | 'historial' | 'menu' | 'compte' | null
 export type Theme = 'auto' | 'light' | 'dark'
 export type NotifyPrefs = Record<'saved_updates' | 'new_espurnes' | 'corrections' | 'tallafocs_done' | 'reports' | 'interests', boolean>
 export type AgentSeed = { eventId?: string; eventTitle?: string; text?: string; tallafocs?: boolean }
