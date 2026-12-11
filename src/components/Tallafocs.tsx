@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { cx, ESPURNA_KIND, haptic, NATURE, VERDICT, type Evidence, type SourceRef } from '../lib/core'
 import { useStore } from '../lib/store'
-import { Foc, Icon, Loader, soft, spring } from './ui'
+import { Foc, Icon, Loader, SourceLogo, soft, spring } from './ui'
 
 // ───────────────────────── Estat en viu d'una investigació (SSE)
 export type LiveEvidence = { n: number; stance: Evidence['stance']; quote: string }
@@ -29,12 +29,10 @@ const STEP_ORDER = ['gather', 'claims', 'search', 'contrast', 'context', 'report
 
 /** Visualització del progrés real de la investigació. */
 export function ResearchLive({ live, running }: { live: Live; running: boolean }) {
-  const done = live.steps.filter((s) => s.status === 'done').length
-  const steps = [...live.steps].sort((a, b) => STEP_ORDER.indexOf(a.id) - STEP_ORDER.indexOf(b.id))
+    const steps = [...live.steps].sort((a, b) => STEP_ORDER.indexOf(a.id) - STEP_ORDER.indexOf(b.id))
   return (
-    <div className="border border-line">
-      <Foc active={running} progress={Math.min(done / 5, 1)} height={96} />
-      <div className="border-t border-line p-4">
+    <div>
+      <div>
         <ol className="space-y-2.5">
           <AnimatePresence initial={false}>
             {steps.map((s) => (
@@ -53,7 +51,7 @@ export function ResearchLive({ live, running }: { live: Live; running: boolean }
           <div className="mt-4 flex flex-wrap gap-1.5">
             <AnimatePresence initial={false}>
               {live.sources.slice(-14).map((s) => (
-                <motion.span key={s.n} layout initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} transition={spring} className="label border border-line px-1.5 py-1 text-muted">{s.source}</motion.span>
+                <motion.span key={s.n} layout initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} transition={spring} className="label inline-flex items-center gap-1.5 border border-line py-1 pl-1 pr-1.5 text-muted"><SourceLogo url={s.url} name={s.source} size={14} />{s.source}</motion.span>
               ))}
             </AnimatePresence>
           </div>
@@ -69,7 +67,7 @@ function EvidenceList({ items }: { items: Evidence[] }) {
     <ul className="mt-3 space-y-2.5">
       {items.map((e, i) => (
         <li key={i} className="border-l-2 pl-3" style={{ borderColor: e.stance === 'contradiu' ? 'var(--accent)' : e.stance === 'suport' ? 'var(--fg)' : 'var(--line)' }}>
-          <p className="label text-muted">{e.stance === 'contradiu' ? 'Contradiu' : e.stance === 'suport' ? 'Dona suport' : 'Context'} / {e.source_name}</p>
+          <p className="label flex items-center gap-1.5 text-muted"><SourceLogo url={e.url} name={e.source_name ?? undefined} size={14} />{e.stance === 'contradiu' ? 'Contradiu' : e.stance === 'suport' ? 'Dona suport' : 'Context'} / {e.source_name}</p>
           {e.quote && <p className="mt-1 text-[14px] leading-snug">«{e.quote}»</p>}
           {!e.url.startsWith('attachment:') && (
             <a href={e.url} target="_blank" rel="noopener noreferrer" className="mt-1 inline-flex items-center gap-1 text-[13px] underline underline-offset-4">{e.title ?? 'Obre la font'}<Icon name="out" size={12} /></a>
@@ -85,7 +83,7 @@ export function EspurnaCard({ espurna, onReport, index = 0 }: { espurna: { id?: 
   const [open, setOpen] = useState(false)
   const falsa = espurna.nature === 'fals'
   return (
-    <motion.div layout initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ ...soft, delay: index * 0.06 }} className={cx('border', falsa ? 'border-accent' : 'border-line')}>
+    <motion.div layout initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ ...soft, delay: index * 0.06 }} className={cx('border border-l-[3px] border-l-accent', falsa ? 'border-accent' : 'border-line')}>
       <button className="flex w-full items-start gap-3 p-4 text-left" aria-expanded={open} onClick={() => { haptic(); setOpen(!open) }}>
         <motion.span animate={{ rotate: open ? 45 : 0 }} transition={spring} className="mt-0.5 text-accent"><Icon name="spark" size={18} /></motion.span>
         <span className="min-w-0 flex-1">
@@ -117,6 +115,7 @@ export function ClaimRow({ claim }: { claim: { text: string; verdict?: string; e
   return (
     <motion.div layout className="border-b border-line">
       <button className="flex w-full items-start gap-3 py-3.5 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="mt-[7px] h-2 w-2 shrink-0" style={{ background: v === 'confirmada' ? 'var(--fg)' : v === 'refutada' ? 'var(--accent)' : 'var(--line)' }} />
         <span className="min-w-0 flex-1 text-[15px] leading-snug">{claim.text}</span>
         <span className={cx('label shrink-0 px-1.5 py-1', !v ? 'animate-pulse text-muted' : v === 'confirmada' ? 'bg-fg text-bg' : v === 'refutada' ? 'bg-accent text-[#0e0e0c]' : 'border border-fg')}>{v ? VERDICT[v] ?? v : 'Contrastant'}</span>
       </button>

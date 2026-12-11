@@ -1,9 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { motion, useMotionValue, useTransform, animate } from 'motion/react'
+import { AnimatePresence, motion, useMotionValue, useTransform, animate } from 'motion/react'
 import { ago, catName, CATEGORIES, cx, haptic, today, type FeedEvent } from '../lib/core'
 import { isSaved, useBookmarks, useFeed, useHidden, useToggleBookmark } from '../lib/data'
 import { useStore } from '../lib/store'
-import { Icon, IconButton, Loader, Reveal, Skeleton, Status, spring } from '../components/ui'
+import { Icon, IconButton, Loader, Reveal, Skeleton, Status, soft, spring } from '../components/ui'
 
 /** Pulsació prolongada que no interfereix amb l'scroll: es cancel·la en moure el dit. */
 function usePress(onTap: () => void, onLong: (rect: DOMRect) => void) {
@@ -94,7 +94,7 @@ const Card = memo(function Card({ event, index, saved }: { event: FeedEvent; ind
           <div className="min-w-0 flex-1">
             <Meta event={event} />
             <h2 className={cx('headline mt-3', variant === 'hero' ? 'text-[34px] md:text-[52px]' : variant === 'wide' ? 'text-[28px] md:text-[36px]' : 'text-[21px] md:text-[26px]')}>{event.title}</h2>
-            {event.summary && variant !== 'compact' && <p className="mt-3 max-w-[62ch] text-[16px] leading-snug text-muted">{event.summary}</p>}
+            {event.summary && variant !== 'compact' && <p className="mt-3 line-clamp-3 max-w-[62ch] text-[15px] leading-snug text-muted">{event.summary}</p>}
           </div>
           {variant === 'compact' && <Picture event={event} className="h-[76px] w-[76px] shrink-0 md:h-24 md:w-36" />}
         </div>
@@ -133,6 +133,7 @@ export default function Feed() {
 
   const events = useMemo(() => (feed.data?.pages.flat() ?? []).filter((e) => !hidden.has(e.id)), [feed.data, hidden])
   const tabs: [string, string][] = [['tot', 'Tot'], ...(interests.length ? [['per-a-tu', 'Per a tu'] as [string, string]] : []), ...CATEGORIES]
+  const heading = filter === 'tot' ? 'Notícies' : tabs.find(([slug]) => slug === filter)?.[1] ?? 'Notícies'
 
   // Scroll infinit
   useEffect(() => {
@@ -164,14 +165,6 @@ export default function Feed() {
     <div ref={scroller} className="scroll h-full" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
       <motion.div style={{ height: pullHeight, opacity: pullOpacity }} className="flex items-end justify-center overflow-hidden pb-3"><Loader label="Actualitzant" /></motion.div>
       <div className="mx-auto max-w-3xl pb-32">
-        <header className="px-5 pb-5 pt-6 md:px-0 md:pt-10">
-          <p className="label text-muted first-letter:uppercase">{today()}</p>
-          <h1 className="display mt-3 text-[64px] md:text-[104px]">Notícies<span className="text-accent">.</span></h1>
-          <p className="mt-4 max-w-[46ch] text-[15px] leading-snug text-muted">
-            Cada notícia ha estat publicada per un mínim de tres fonts independents. És un requisit de publicació, no una garantia de veracitat.
-          </p>
-        </header>
-
         <nav className="scroll sticky top-0 z-10 flex gap-6 overflow-x-auto border-b border-line bg-bg px-5 md:px-0" aria-label="Categories">
           {tabs.map(([slug, name]) => (
             <button key={slug} onClick={() => { haptic(); setFilter(slug); scroller.current?.scrollTo({ top: 0 }) }} aria-current={filter === slug}
@@ -181,6 +174,17 @@ export default function Feed() {
             </button>
           ))}
         </nav>
+
+        <header className="overflow-hidden px-5 pb-6 pt-6 md:px-0 md:pt-10">
+          <p className="label text-muted first-letter:uppercase">{today()}</p>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.h1 key={filter} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} transition={{ ...soft, duration: 0.22 }}
+              className={cx('display mt-3 break-words', heading.length > 12 ? 'text-[44px] md:text-[80px]' : 'text-[64px] md:text-[104px]')}>
+              {heading}<span className="text-accent">.</span>
+            </motion.h1>
+          </AnimatePresence>
+          {filter === 'tot' && <p className="mt-3 text-[14px] leading-snug text-muted">Només notícies publicades per tres fonts independents o més.</p>}
+        </header>
 
         {feed.isPending && <><CardSkeleton hero /><CardSkeleton /><CardSkeleton /></>}
         {feed.isError && (

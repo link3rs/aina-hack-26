@@ -1,10 +1,10 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { motion } from 'motion/react'
-import { ago, eventUrl, fullDate, haptic, PRECISION, queryClient, share, stream, supabase, type FeedEvent } from '../lib/core'
+import { ago, cx, eventUrl, fullDate, haptic, PRECISION, queryClient, share, stream, supabase, type FeedEvent } from '../lib/core'
 import { isSaved, useBookmarks, useEvent, useReact, useToggleBookmark } from '../lib/data'
 import { listen, stopListening } from '../lib/audio'
 import { useStore } from '../lib/store'
-import { Button, Icon, IconButton, Loader, Reveal, Skeleton, Status, soft } from '../components/ui'
+import { Button, Foc, Icon, IconButton, Loader, Reveal, Skeleton, SourceLogo, Status, soft } from '../components/ui'
 import { emptyLive, reduceLive, ResearchLive, ResearchResult, resolve, type Live } from '../components/Tallafocs'
 import { Facts, Meta } from './Feed'
 
@@ -74,8 +74,8 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
               <Meta event={event} className="mt-6" />
               <h1 className="headline mt-4 text-[38px] md:text-[64px]">{event.title}</h1>
               <div className="mt-5"><Facts event={event} /></div>
-              {event.location_name && event.location_precision && PRECISION[event.location_precision] && (
-                <p className="label mt-3 text-muted">{event.location_name} — {PRECISION[event.location_precision]}</p>
+              {event.location_name && (
+                <p className="label mt-3 flex items-center gap-1.5 text-muted"><Icon name="mapa" size={13} />{event.location_name}{event.location_precision && PRECISION[event.location_precision] ? ` — ${PRECISION[event.location_precision]}` : ''}</p>
               )}
 
               <section className="mt-8 border-t border-fg pt-5">
@@ -102,12 +102,18 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
             <Reveal className="mt-12 px-5 md:px-0">
               <section id="fonts" className="scroll-mt-16">
                 <h3 className="display text-[30px]">Fonts<span className="text-accent">.</span></h3>
-                <p className="mt-2 text-[14px] text-muted">{event.independent_sources} fonts independents en {event.article_count} articles. Els mitjans d’un mateix grup editor i els teletips d’una mateixa agència compten com una sola font.</p>
+                <p className="mt-2 text-[14px] text-muted">{event.independent_sources} fonts independents en {event.article_count} articles. Mitjans del mateix grup o agència compten com una.</p>
+                {!!data?.articles.length && (
+                  <div className="mt-4 flex flex-wrap gap-1.5">
+                    {[...new Map(data.articles.map((a) => [a.sources.domain, a.sources])).values()].map((s) => <SourceLogo key={s.domain} domain={s.domain} name={s.name} size={26} />)}
+                  </div>
+                )}
                 <ul className="mt-4 border-t border-line">
                   {isPending && [0, 1, 2].map((i) => <li key={i} className="border-b border-line py-4"><Skeleton className="h-2.5 w-24" /><Skeleton className="mt-2.5 h-4 w-full" /></li>)}
                   {data?.articles.map((a) => (
                     <li key={a.id} className="border-b border-line">
-                      <a href={a.url} target="_blank" rel="noopener noreferrer" className="group flex items-start gap-4 py-4">
+                      <a href={a.url} target="_blank" rel="noopener noreferrer" className="group flex items-start gap-3.5 py-4">
+                        <SourceLogo domain={a.sources.domain} name={a.sources.name} size={30} className="mt-0.5" />
                         <span className="min-w-0 flex-1">
                           <span className="label flex flex-wrap gap-x-2 gap-y-1 text-muted">
                             <span className="text-fg">{a.sources.name}</span>
@@ -186,55 +192,82 @@ function TallafocsSection({ event, data }: { event: FeedEvent; data: ReturnType<
   }
 
   const showLive = running || (!!live.steps.length && !tf)
+  const claims = tf?.claims ?? []
+  const count = (v: string) => claims.filter((c) => c.verdict === v).length
+  const stats: [string, number, boolean?][] = tf ? [['Afirmacions', claims.length], ['Confirmades', count('confirmada')], ['Espurnes', tf.espurnes.length, tf.espurnes.length > 0], ['Fonts', tf.sources_consulted.length]] : []
+  const tone = (v?: string) => (v === 'confirmada' ? 'var(--fg)' : v === 'refutada' ? 'var(--accent)' : 'var(--muted)')
   return (
-    <section id="tallafocs" className="scroll-mt-16">
-      <div className="flex items-end justify-between gap-4">
-        <h3 className="display flex items-center gap-2 text-[30px]"><Icon name="flame" size={26} className="text-accent" />Tallafocs<span className="text-accent">.</span></h3>
-        {tf && <span className="label num pb-1.5 text-muted">v{tf.version} / {ago(tf.completed_at ?? tf.created_at)}</span>}
-      </div>
-      <p className="mt-2 max-w-[56ch] text-[14px] text-muted">Investigació transparent: s’extreuen les afirmacions verificables, es contrasten amb fonts independents i es marquen els punts conflictius. No és una puntuació de veracitat.</p>
-
-      {showLive && <div className="mt-5"><ResearchLive live={live} running={running} /></div>}
-      {running && (live.claims.length > 0 || live.espurnes.length > 0) && (
-        <ResearchResult claims={live.claims.map((c) => ({ ...c, evidence: resolve(c.evidence, live.sources) }))} espurnes={live.espurnes.map((e) => ({ ...e, evidence: resolve(e.evidence, live.sources) }))} />
-      )}
-      {running && live.text && <p className="cursor mt-5 text-[17px] leading-snug">{live.text}</p>}
-      {error && <p className="mt-5 border border-accent p-4 text-[14px] leading-snug">{error}</p>}
-
-      {!running && tf && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={soft}>
-          <div className="mt-5 border-t border-fg pt-4">
-            <Status event={event} />
-            {tf.conclusion && <p className="mt-3 text-[18px] leading-[1.38]">{tf.conclusion}</p>}
-            <p className="label mt-4 text-muted">Última actualització: {fullDate(tf.completed_at ?? tf.created_at)} / {tf.sources_consulted.length} fonts consultades{tf.model ? ` / ${tf.model}` : ''}</p>
-          </div>
-          <ResearchResult claims={tf.claims} espurnes={tf.espurnes}
-            onReportEspurna={(e) => set({ report: { kind: 'espurna', id: e.id, version: tf.version, label: e.claim_text } })} />
-          {tf.sources_consulted.length > 0 && (
-            <details className="mt-6 border-b border-line pb-3">
-              <summary className="label cursor-pointer py-2 text-muted">Fonts consultades durant la investigació ({tf.sources_consulted.length})</summary>
-              <ul className="mt-2 space-y-1.5">
-                {tf.sources_consulted.map((s) => (
-                  <li key={s.n} className="text-[13px] leading-snug"><span className="num text-muted">[{s.n}]</span> <a className="underline underline-offset-4" href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a> <span className="text-muted">— {s.source}</span></li>
-                ))}
-              </ul>
-            </details>
-          )}
-          <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-3">
-            <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={run}><Icon name="redo" size={13} />Torna a analitzar</button>
-            <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={() => toggle('tallafocs', tf.id)}><Icon name="bookmark" size={13} fill={isSaved(bookmarks, 'tallafocs', tf.id)} />{isSaved(bookmarks, 'tallafocs', tf.id) ? 'Investigació guardada' : 'Guarda la investigació'}</button>
-            <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={() => useStore.getState().needAuth() && set({ report: { kind: 'tallafocs', id: tf.id, version: tf.version, label: `Tallafocs v${tf.version}: ${event.title}` } })}><Icon name="flag" size={13} />Informa d’un error</button>
-          </div>
-        </motion.div>
-      )}
-
-      {!running && !tf && (
-        <div className="mt-5">
-          {event.verification_status === 'en_curs'
-            ? <Loader label="Hi ha una investigació en curs" />
-            : <Button variant="accent" onClick={run} className="w-full md:w-auto"><Icon name="flame" size={18} />Activa Tallafocs</Button>}
+    <section id="tallafocs" className="scroll-mt-16 border border-fg">
+      <div className="relative overflow-hidden border-b border-fg">
+        <Foc active={running} progress={tf && !running ? 1 : Math.min(live.steps.filter((x) => x.status === 'done').length / 5, 1)} height={84} />
+        <div className="absolute inset-0 flex items-end justify-between gap-4 p-4">
+          <h3 className="display flex items-center gap-2 text-[32px]"><Icon name="flame" size={27} className="text-accent" />Tallafocs</h3>
+          <span className="label num pb-1.5 text-muted">{running ? 'Investigant' : tf ? `v${tf.version} / ${ago(tf.completed_at ?? tf.created_at)}` : 'Sense investigar'}</span>
         </div>
-      )}
+      </div>
+
+      <div className="p-4 md:p-6">
+        {!tf && !showLive && <p className="max-w-[52ch] text-[15px] leading-snug text-muted">Contrasta les afirmacions d’aquesta notícia amb fonts independents i marca els punts conflictius. No és una puntuació de veracitat.</p>}
+
+        {showLive && <ResearchLive live={live} running={running} />}
+        {running && (live.claims.length > 0 || live.espurnes.length > 0) && (
+          <ResearchResult claims={live.claims.map((c) => ({ ...c, evidence: resolve(c.evidence, live.sources) }))} espurnes={live.espurnes.map((e) => ({ ...e, evidence: resolve(e.evidence, live.sources) }))} />
+        )}
+        {running && live.text && <p className="cursor mt-5 text-[17px] leading-snug">{live.text}</p>}
+        {error && <p className="mt-5 border border-accent p-4 text-[14px] leading-snug">{error}</p>}
+
+        {!running && tf && (
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={soft}>
+            <Status event={event} />
+            <dl className="mt-3 grid grid-cols-2 border border-line md:grid-cols-4">
+              {stats.map(([label, n, hot], i) => (
+                <div key={label} className={cx('flex items-baseline gap-2 px-3 py-2.5', i % 2 === 1 && 'border-l border-line', i > 1 && 'border-t border-line md:border-t-0', i === 2 && 'md:border-l')}>
+                  <dd className={cx('num text-[26px] font-bold leading-none tracking-tight', hot && 'text-accent')}>{n}</dd>
+                  <dt className="label text-muted">{label}</dt>
+                </div>
+              ))}
+            </dl>
+            {claims.length > 0 && (
+              <div className="mt-3 flex h-1.5 gap-0.5" role="img" aria-label={`${count('confirmada')} de ${claims.length} afirmacions confirmades`}>
+                {claims.map((c, i) => <span key={i} className="flex-1" style={{ background: tone(c.verdict), opacity: c.verdict === 'confirmada' || c.verdict === 'refutada' ? 1 : 0.45 }} />)}
+              </div>
+            )}
+            {tf.conclusion && <p className="mt-5 text-[17px] leading-[1.4]">{tf.conclusion}</p>}
+            <ResearchResult claims={tf.claims} espurnes={tf.espurnes}
+              onReportEspurna={(e) => set({ report: { kind: 'espurna', id: e.id, version: tf.version, label: e.claim_text } })} />
+            {tf.sources_consulted.length > 0 && (
+              <details className="mt-6 border-y border-line">
+                <summary className="flex cursor-pointer items-center gap-3 py-3">
+                  <span className="label text-muted">Fonts consultades ({tf.sources_consulted.length})</span>
+                  <span className="ml-auto flex -space-x-1">{tf.sources_consulted.slice(0, 7).map((s) => <SourceLogo key={s.n} url={s.url} name={s.source} size={20} className="ring-2 ring-[var(--bg)]" />)}</span>
+                </summary>
+                <ul className="space-y-2.5 pb-4">
+                  {tf.sources_consulted.map((s) => (
+                    <li key={s.n} className="flex items-start gap-2.5 text-[13px] leading-snug">
+                      <SourceLogo url={s.url} name={s.source} size={18} className="mt-px" />
+                      <span className="min-w-0"><a className="underline underline-offset-4" href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a> <span className="text-muted">— {s.source}</span></span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            <p className="label mt-4 text-muted">Actualitzat: {fullDate(tf.completed_at ?? tf.created_at)}{tf.model ? ` / ${tf.model}` : ''}</p>
+            <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+              <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={run}><Icon name="redo" size={13} />Torna a analitzar</button>
+              <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={() => toggle('tallafocs', tf.id)}><Icon name="bookmark" size={13} fill={isSaved(bookmarks, 'tallafocs', tf.id)} />{isSaved(bookmarks, 'tallafocs', tf.id) ? 'Guardada' : 'Guarda'}</button>
+              <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={() => useStore.getState().needAuth() && set({ report: { kind: 'tallafocs', id: tf.id, version: tf.version, label: `Tallafocs v${tf.version}: ${event.title}` } })}><Icon name="flag" size={13} />Informa d’un error</button>
+            </div>
+          </motion.div>
+        )}
+
+        {!running && !tf && (
+          <div className="mt-5">
+            {event.verification_status === 'en_curs'
+              ? <Loader label="Hi ha una investigació en curs" />
+              : <Button variant="accent" onClick={run} className="w-full"><Icon name="flame" size={18} />Activa Tallafocs</Button>}
+          </div>
+        )}
+      </div>
     </section>
   )
 }

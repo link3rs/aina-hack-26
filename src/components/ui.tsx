@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { cx, reducedMotion, VERIFICATION, type FeedEvent } from '../lib/core'
 import { useStore } from '../lib/store'
@@ -209,4 +209,29 @@ export function Foc({ active, height = 120, progress = 0 }: { active: boolean; h
     return () => { cancelAnimationFrame(raf); ro.disconnect() }
   }, [height])
   return <canvas ref={ref} className="block w-full text-fg" style={{ height }} aria-hidden />
+}
+
+const OUTLETS: Record<string, string> = {
+  'nacio digital': 'naciodigital.cat', 'nacio': 'naciodigital.cat', 'diari ara': 'ara.cat', 'ara': 'ara.cat', 'el nacional': 'elnacional.cat', 'vilaweb': 'vilaweb.cat',
+  '3cat': '3cat.cat', 'ccma': '3cat.cat', 'el punt avui': 'elpuntavui.cat', 'la vanguardia': 'lavanguardia.com', 'el periodico': 'elperiodico.cat', 'el pais': 'elpais.com',
+  'rac1': 'rac1.cat', 'betevé': 'beteve.cat', 'beteve': 'beteve.cat', 'el mon': 'elmon.cat', 'el triangle': 'eltriangle.eu', 'acn': 'acn.cat', 'europa press': 'europapress.es',
+  'eldiario.es': 'eldiario.es', 'viquipedia': 'ca.wikipedia.org', 'segre': 'segre.com', 'diari de girona': 'diaridegirona.cat', 'regio7': 'regio7.cat', 'el 9 nou': 'el9nou.cat',
+}
+
+/** Logotip (favicon) d'un mitjà; si no carrega, mostra la inicial. */
+export function SourceLogo({ domain, url, name, size = 20, className }: { domain?: string; url?: string; name?: string; size?: number; className?: string }) {
+  const [failed, setFailed] = useState(false)
+  let host = domain ?? ''
+  if (!host && url) { try { host = new URL(url).hostname } catch { /* sense domini */ } }
+  host = host.replace(/^www\./, '')
+  // Resultats de cercadors: el domini és el del cercador; es dedueix el del mitjà pel nom.
+  if ((!host || host.includes('news.google.')) && name) {
+    const key = name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+    host = OUTLETS[key] ?? (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(key) ? key : '')
+  }
+  const box = { width: size, height: size }
+  if (!host || failed || host.includes('news.google.')) {
+    return <span aria-hidden className={cx('grid shrink-0 place-items-center bg-surface text-[10px] font-bold uppercase text-muted', className)} style={box}>{(name ?? host ?? '?').trim().charAt(0) || '?'}</span>
+  }
+  return <img src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=64`} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} className={cx('shrink-0 bg-white object-contain', className)} style={box} />
 }

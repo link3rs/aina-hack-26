@@ -175,7 +175,7 @@ function cluster(arts: Art[]): number[][] {
 }
 
 // ───────────────────────── Pipeline
-export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number }
+export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number }
 
 async function fetchFeed(url: string): Promise<Parsed[]> {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' }, signal: AbortSignal.timeout(15000) })
@@ -264,13 +264,12 @@ export async function runIngestion(): Promise<IngestStats> {
       const keys = new Set(members.map((m) => m.origin_agency ?? sourceById.get(m.source_id)?.owner_group ?? m.source_id))
       const blob = members.map((m) => `${m.title}. ${m.description ?? ''} ${m.tags.join(' ')}`).join(' ')
       const category = ev.category_slug ?? classify(blob, members.map((m) => m.title).join(' '))
-      const place = ev.location_id ? null : locate(members, category)
       const withImage = members.find((m) => m.image_url && m.language === 'ca') ?? members.find((m) => m.image_url)
       const publish = ev.status === 'pending' && keys.size >= MIN_INDEPENDENT
       const grew = members.length > ev.article_count
       await c.from('events').update({
         category_slug: category,
-        location_id: ev.location_id ?? (place ? locId.get(`${place.name}|${place.country}`) ?? null : null),
+        location_id: ev.location_id ?? null, // la ubicació la decideix ALIA a locateEvents()
         image_url: ev.image_url ?? withImage?.image_url ?? null,
         image_credit: ev.image_credit ?? (withImage ? sourceById.get(withImage.source_id)?.name ?? null : null),
         article_count: members.length,
@@ -289,6 +288,9 @@ export async function runIngestion(): Promise<IngestStats> {
 
     // 10. Titulars i resums (només amb models AINA; sense clau, queden pendents)
     stats.enriched = await enrichEvents(8)
+
+    // 11. Ubicació precisa: la decideix ALIA; Nominatim només converteix el nom en coordenades
+    stats.located = await locateEvents(10)
 
     await c.from('ingestion_jobs').update({ status: 'ok', stats, finished_at: new Date().toISOString() }).eq('id', job?.id)
     return stats
@@ -323,7 +325,7 @@ export async function enrichEvents(limit: number): Promise<number> {
       const corpus = arts.slice(0, 8).map((a, i) => `[${i + 1}] ${a.sources?.name}: ${a.title}. ${a.description ?? ''}`).join('\n')
       const out = await chatJson<{ titular?: string; resum?: string; categoria?: string }>([
         { role: 'system', content: 'Ets l\'editor de Veu del Poble, un servei català de contrast informatiu. Escrius en català, amb to neutral i sense opinions. Només fas servir fets presents a les fonts proporcionades. Si les fonts discrepen, ho dius explícitament sense resoldre-ho.' },
-        { role: 'user', content: `Fonts sobre un mateix esdeveniment:\n${corpus}\n\nRetorna NOMÉS un JSON amb aquesta forma:\n{"titular": "titular informatiu i neutral, màxim 110 caràcters", "resum": "resum de 2 a 4 frases basat en les fonts", "categoria": "una de: ${CATS.join(', ')}"}` },
+        { role: 'user', content: `Fonts sobre un mateix esdeveniment:\n${corpus}\n\nRetorna NOMÉS un JSON amb aquesta forma:\n{"titular": "titular informatiu i neutral, màxim 90 caràcters", "resum": "resum de 2 frases curtes, màxim 45 paraules, basat en les fonts", "categoria": "una de: ${CATS.join(', ')}"}` },
       ], { model: env.models.alia, maxTokens: 500 })
       if (!out?.resum) continue
       await c.from('events').update({
@@ -346,6 +348,88 @@ export async function enrichEvents(limit: number): Promise<number> {
       if (detectLanguage(ev.title, 'ca') !== 'es') continue
       const t = await translate(ev.title, 'es', 'ca')
       if (t) await c.from('events').update({ title: t.slice(0, 160) }).eq('id', ev.id)
+    }
+  }
+  return done
+}
+
+// ───────────────────────── Ubicació precisa (decisió del model + geocodificació convencional)
+type Geo = { lat: number; lng: number; country: string }
+let lastGeo = 0
+async function geocode(q: string): Promise<Geo | null> {
+  const wait = 1100 - (Date.now() - lastGeo)
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait)) // límit d'ús de Nominatim: 1 petició/s
+  lastGeo = Date.now()
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=${encodeURIComponent(q)}`, { headers: { 'user-agent': UA, 'accept-language': 'ca' }, signal: AbortSignal.timeout(10_000) })
+    if (!r.ok) return null
+    const [hit] = (await r.json()) as { lat: string; lon: string; address?: { country_code?: string } }[]
+    if (!hit) return null
+    return { lat: Number(hit.lat), lng: Number(hit.lon), country: (hit.address?.country_code ?? 'es').toUpperCase() }
+  } catch { return null }
+}
+const km = (a: Geo, b: Geo) => {
+  const rad = (d: number) => (d * Math.PI) / 180
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2
+  return 12742 * Math.asin(Math.sqrt(h))
+}
+const AMBITS = ['exacta', 'municipi', 'comarca', 'regio', 'pais'] as const
+
+/** ALIA decideix on passa cada notícia (lloc concret si les fonts el diuen). Mai s'inventen coordenades:
+ *  si el lloc no es pot geocodificar, es baixa al municipi; si tampoc, la notícia queda sense ubicació. */
+export async function locateEvents(limit: number): Promise<number> {
+  if (!ainaReady()) return 0
+  const c = await db()
+  const { data: events } = await c.from('events').select('id,title,summary')
+    .eq('status', 'published').is('location_model', null).order('last_updated_at', { ascending: false }).limit(limit)
+  let done = 0
+  for (const ev of events ?? []) {
+    try {
+      const { data: links } = await c.from('event_articles').select('articles(title,description)').eq('event_id', ev.id)
+      const arts = (links ?? []).map((l) => l.articles as unknown as { title: string; description: string | null })
+      const corpus = arts.slice(0, 6).map((a, i) => `[${i + 1}] ${a.title}. ${a.description ?? ''}`).join('\n')
+      const out = await chatJson<{ lloc?: string | null; municipi?: string | null; territori?: string | null; ambit?: string }>([
+        { role: 'system', content: 'Ets un documentalista que geolocalitza notícies. Només fas servir llocs esmentats explícitament a les fonts. No dedueixes ni inventes adreces.' },
+        { role: 'user', content: `Fonts sobre un mateix esdeveniment:\n${corpus}\n\nOn passa físicament el fet principal? Retorna NOMÉS un JSON:\n{"lloc": "nom oficial del lloc concret (equipament, edifici, recinte, carrer, barri, port, hospital, estadi...) si les fonts el diuen, o null", "municipi": "municipi on passa, o null", "territori": "comarca, regió o país si no hi ha municipi, o null", "ambit": "exacta | municipi | comarca | regio | pais | cap"}\n\nRegles:\n- Fes servir NOMÉS llocs que surtin a les fonts d'aquesta notícia; mai els dels exemples.\n- "exacta" només si les fonts esmenten un lloc concret.\n- Si s'esmenta un municipi (on passa el fet, on es deté algú, on té la seu la institució local afectada), omple "municipi" i ambit és "municipi".\n- Si només s'esmenta una comarca, regió o país, omple "territori".\n- "cap" només si el text no esmenta cap municipi, regió ni país. La majoria de notícies sí que n'esmenten algun.\n\nExemples:\n"L'IPC puja dues dècimes al novembre" -> {"lloc": null, "municipi": null, "territori": null, "ambit": "cap"}\n"Detenen a Lleida un home per estafa" -> {"lloc": null, "municipi": "Lleida", "territori": "Segrià", "ambit": "municipi"}\n"El congrés de pediatria s'inaugura a l'Auditori de Girona" -> {"lloc": "Auditori de Girona", "municipi": "Girona", "territori": "Gironès", "ambit": "exacta"}\n"L'ajuntament de Valls contracta tres agents" -> {"lloc": null, "municipi": "Valls", "territori": "Alt Camp", "ambit": "municipi"}\n"Les pluges deixen 80 litres al Pallars Sobirà" -> {"lloc": null, "municipi": null, "territori": "Pallars Sobirà", "ambit": "comarca"}` },
+      ], { model: env.models.alia, maxTokens: 200 })
+      if (!out) continue
+      // Segona comprovació abans de donar una notícia per no localitzable: pregunta directa i curta al mateix model.
+      if (!out.municipi?.trim() && !out.territori?.trim()) {
+        const second = await chatJson<{ municipi?: string | null; territori?: string | null }>([
+          { role: 'system', content: 'Extreus topònims de textos periodístics. No inventes res.' },
+          { role: 'user', content: `Text:\n${corpus}\n\nQuin és el lloc geogràfic principal que esmenta el text? Retorna NOMÉS un JSON: {"municipi": "ciutat o poble esmentat on passa el fet, o null", "territori": "regió o país esmentat, o null"}` },
+        ], { model: env.models.alia, maxTokens: 80 })
+        if (second?.municipi?.trim() || second?.territori?.trim()) { out.lloc = null; out.municipi = second.municipi ?? null; out.territori = second.territori ?? null; out.ambit = second.municipi?.trim() ? 'municipi' : 'regio' }
+      }
+      if (process.env.DEBUG_LOCATE) console.log('[locate]', ev.title.slice(0, 60), JSON.stringify(out))
+      const municipi = out.municipi?.trim() || null, territori = out.territori?.trim() || null
+      const same = (a: string, b: string | null) => !!b && a.localeCompare(b, 'ca', { sensitivity: 'base' }) === 0
+      const raw = out.lloc?.trim() || null
+      const lloc = raw && !same(raw, municipi) && !same(raw, territori) ? raw : null
+      let name: string | null = null, precision: (typeof AMBITS)[number] = 'municipi', geo: Geo | null = null
+      if (out.ambit !== 'cap') {
+        const base = municipi ? await geocode(municipi) : null
+        if (lloc && municipi) {
+          const exact = await geocode(`${lloc}, ${municipi}`)
+          // El lloc concret ha de caure a prop del municipi; si no, el resultat és d'un homònim i es descarta.
+          if (exact && base && km(exact, base) < 25) { geo = exact; name = `${lloc}, ${municipi}`; precision = 'exacta' }
+        }
+        if (!geo && base && municipi) { geo = base; name = municipi; precision = 'municipi' }
+        if (!geo && territori) {
+          geo = await geocode(territori)
+          if (geo) { name = territori; precision = AMBITS.includes(out.ambit as never) && out.ambit !== 'exacta' && out.ambit !== 'municipi' ? (out.ambit as (typeof AMBITS)[number]) : 'regio' }
+        }
+      }
+      let location_id: string | null = null
+      if (geo && name) {
+        const { data: loc } = await c.from('locations').upsert({ name: name.slice(0, 140), country: geo.country, precision, region: precision === 'exacta' ? municipi : territori, geom: `SRID=4326;POINT(${geo.lng} ${geo.lat})` }, { onConflict: 'name,country' }).select('id').single()
+        location_id = loc?.id ?? null
+      }
+      await c.from('events').update({ location_id, location_model: env.models.alia }).eq('id', ev.id)
+      done++
+    } catch (e) {
+      console.error('[locate]', (e as Error).message)
+      break
     }
   }
   return done

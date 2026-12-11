@@ -116,7 +116,7 @@ export async function investigate(subject: string, corpus: SourceBook, emit: Emi
   const digest = claims.map((c) => `- "${c.text}" → ${c.verdict}: ${c.explanation}`).join('\n')
   for await (const t of chatStream([
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: `Resultats de la investigació:\n${digest}\n\nEscriu la conclusió de l'informe en 3-5 frases: què queda confirmat, què no i què cal vigilar. No donis cap puntuació ni percentatge de veracitat. No diguis al lector què ha de pensar.` },
+    { role: 'user', content: `Resultats de la investigació:\n${digest}\n\nEscriu la conclusió de l'informe en 2 o 3 frases curtes (màxim 60 paraules): què queda confirmat i què no. No donis cap puntuació ni percentatge de veracitat. No diguis al lector què ha de pensar.` },
   ], { ...opts, maxTokens: 400 })) { conclusion += t; emit({ type: 'token', text: t }) }
   send({ type: 'step', id: 'report', label: 'Informe completat', status: 'done' })
 
