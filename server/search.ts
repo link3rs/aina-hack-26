@@ -188,3 +188,14 @@ export class SourceBook {
     return added
   }
 }
+
+/** Llegeix el text d'una imatge (captura, foto d'un titular) amb OCR convencional. Cap model AINA no hi veu. */
+export async function readImageText(buf: Uint8Array): Promise<string> {
+  const sharp = (await import('sharp')).default
+  const png = await sharp(buf).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).grayscale().normalize().png().toBuffer()
+  const { createWorker } = await import('tesseract.js')
+  const { tmpdir } = await import('node:os')
+  const worker = await createWorker(['cat', 'spa'], 1, { cachePath: tmpdir() })
+  try { return (await worker.recognize(png)).data.text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim() }
+  finally { await worker.terminate() }
+}

@@ -10,8 +10,7 @@ export function stopListening() {
 
 /** Llegeix un text amb la veu catalana de Matxa. Retorna false si no ha estat possible. */
 export async function listen(text: string, onEnd?: () => void): Promise<boolean> {
-  const { needAuth, toast } = useStore.getState()
-  if (!needAuth()) return false
+  const { toast } = useStore.getState()
   stopListening()
   try {
     const res = await api('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })

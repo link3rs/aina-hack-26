@@ -11,11 +11,22 @@ import { emptyLive, reduceLive, ResearchLive, ResearchResult, resolve, type Live
 type Msg = {
   id?: string; role: 'user' | 'assistant'; content: string; citations: SourceRef[]
   research?: { tallafocsId?: string | null; claims: LiveClaim[]; espurnes: LiveEspurna[] } | null
-  live?: Live; streaming?: boolean; error?: string; tallafocs?: boolean
+  live?: Live; streaming?: boolean; error?: string; tallafocs?: boolean; verdict?: string; attached?: { filename: string; preview?: string }[]
 }
-type Attachment = { id: string; filename: string }
+type Attachment = { id: string | null; filename: string; text?: string; preview?: string; key: string }
 
-const SUGGESTIONS = ['Què se sap de l’última notícia destacada d’avui?', 'Contrasta un rumor que he vist a les xarxes', 'Analitza aquesta pàgina: enganxa-hi una URL']
+type Starter = { icon: string; label: string; hint: string; run: 'rumor' | 'photo' | 'voice' | 'link' }
+const STARTERS: Starter[] = [
+  { icon: 'flame', label: 'Contrasta un rumor', hint: 'Escriu el que has sentit', run: 'rumor' },
+  { icon: 'camera', label: 'Fes-li una foto', hint: 'Un titular, una captura', run: 'photo' },
+  { icon: 'mic', label: 'Digues-ho en veu alta', hint: 'Et transcric en català', run: 'voice' },
+  { icon: 'link', label: 'Enganxa un enllaç', hint: 'Llegeixo la pàgina', run: 'link' },
+]
+const VERDICT_TEXT: Record<string, { title: string; body: string; alert: boolean }> = {
+  'Cap font en parla': { title: 'Cap font ho publica', body: 'No he trobat cap mitjà ni cap font oficial que ho digui. Té l’aparença d’un rumor o d’una notícia falsa.', alert: true },
+  'Les fonts ho confirmen': { title: 'Les fonts ho recullen', body: 'Hi ha mitjans que ho publiquen. Obre les fonts per comprovar-ho.', alert: false },
+  'Les fonts ho desmenteixen': { title: 'Les fonts ho desmenteixen', body: 'Els mitjans trobats diuen una cosa diferent. Obre les fonts per veure-ho.', alert: true },
+}
 
 /** Text amb negretes, llistes i citacions [n] accessibles. */
 function Rich({ text, onCite }: { text: string; onCite: (n: number) => void }) {
@@ -60,6 +71,10 @@ export default function Agent() {
   const abort = useRef<AbortController | null>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const photoInput = useRef<HTMLInputElement>(null)
+  const cameraInput = useRef<HTMLInputElement>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
+  const [menu, setMenu] = useState(false)
   const { data: bookmarks } = useBookmarks()
   const toggleBookmark = useToggleBookmark()
   const { value: reaction, react } = useReact('message')
@@ -100,23 +115,30 @@ export default function Agent() {
   const panel = useStore((s) => s.panel)
   useEffect(() => { if (panel === 'historial') { setHistory(true); set({ panel: null }) } }, [panel])
 
+  // La caixa creix fins a tres línies; després el text es desplaça per dins
+  useEffect(() => { const el = box.current; if (!el) return; el.style.height = '0px'; el.style.height = `${Math.min(el.scrollHeight, 3 * 24 + 24)}px`; el.classList.toggle('composer-over', el.scrollHeight > 3 * 24 + 24) }, [text, recording])
+
   const patchLast = (fn: (m: Msg) => Msg) => setMessages((list) => list.map((m, i) => (i === list.length - 1 ? fn(m) : m)))
 
   const send = async (override?: string, regenerate = false) => {
     const message = (override ?? text).trim()
-    if (!message || busy || !useStore.getState().needAuth()) return
+    if ((!message && !attachments.length) || busy || uploading) return
     haptic('medium')
     const mode = tallafocs
     setBusy(true); setText(''); setCited(null)
-    setMessages((list) => [...(regenerate ? list.slice(0, -1) : [...list, { role: 'user' as const, content: message, citations: [] }]), { role: 'assistant', content: '', citations: [], live: emptyLive(), streaming: true, tallafocs: mode }])
+    setMessages((list) => [...(regenerate ? list.slice(0, -1) : [...list, { role: 'user' as const, content: message, citations: [], attached: attachments.map((a) => ({ filename: a.filename, preview: a.preview })) }]), { role: 'assistant', content: '', citations: [], live: emptyLive(), streaming: true, tallafocs: mode }])
     bottom()
-    const ids = attachments.map((a) => a.id)
+    const ids = attachments.filter((a) => a.id).map((a) => a.id)
+    const inline = attachments.filter((a) => !a.id && a.text).map((a) => ({ filename: a.filename, text: a.text }))
+    const past = user ? undefined : messages.filter((m) => m.content).slice(-6).map((m) => ({ role: m.role, content: m.content.slice(0, 1500) }))
+    setMenu(false)
     setAttachments([])
     abort.current = new AbortController()
     try {
-      await stream('/api/agent', { conversationId, message, eventId: context?.eventId, tallafocs: mode, attachmentIds: ids, regenerate }, (e) => {
+      await stream('/api/agent', { conversationId, message, eventId: context?.eventId, tallafocs: mode, attachmentIds: ids, inline, history: past, regenerate }, (e) => {
         if (e.type === 'meta') setConversationId(e.conversationId)
         else if (e.type === 'done') patchLast((m) => ({ ...m, id: e.messageId, streaming: false, citations: m.live?.sources ?? [], research: m.tallafocs && m.live ? { claims: m.live.claims, espurnes: m.live.espurnes } : null }))
+        else if (e.type === 'stance') patchLast((m) => ({ ...m, verdict: e.verdict }))
         else if (e.type === 'error') patchLast((m) => ({ ...m, streaming: false, error: e.message }))
         else {
           if (e.type === 'espurna') haptic()
@@ -141,23 +163,24 @@ export default function Agent() {
   }
 
   const upload = async (files: FileList | null) => {
-    if (!files?.length || !useStore.getState().needAuth()) return
+    if (!files?.length) return
+    setMenu(false)
     setUploading(true)
     for (const file of [...files].slice(0, 4)) {
       const form = new FormData()
       form.append('file', file)
       const res = await api('/api/attachments', { method: 'POST', body: form })
       const json = await res.json().catch(() => ({}))
-      if (res.ok) setAttachments((a) => [...a, { id: json.id, filename: json.filename }])
+      if (res.ok) setAttachments((a) => [...a, { id: json.id ?? null, filename: json.filename, text: json.id ? undefined : json.text, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined, key: crypto.randomUUID() }])
       else toast(json.error ?? 'No s’ha pogut adjuntar el fitxer')
     }
     setUploading(false)
-    if (fileInput.current) fileInput.current.value = ''
+    for (const el of [fileInput.current, photoInput.current, cameraInput.current]) if (el) el.value = ''
   }
 
   const dictate = async () => {
     if (recording === 'rec') { recorder.current?.stop(); return }
-    if (!useStore.getState().needAuth()) return
+    if (recording === 'wait') return
     try {
       const media = await navigator.mediaDevices.getUserMedia({ audio: true })
       const rec = new MediaRecorder(media)
@@ -181,13 +204,20 @@ export default function Agent() {
     } catch { toast('Cal permís per fer servir el micròfon') }
   }
 
+  const starter = (run: Starter['run']) => {
+    haptic()
+    if (run === 'photo') cameraInput.current?.click()
+    else if (run === 'voice') void dictate()
+    else { if (run === 'rumor') setTallafocs(false); setText(run === 'link' ? 'https://' : 'He vist que '); requestAnimationFrame(() => { const el = box.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length) } }) }
+  }
+  const canSend = (text.trim().length > 0 || attachments.length > 0) && !uploading
   const empty = messages.length === 0
   const saved = conversationId ? isSaved(bookmarks, 'conversation', conversationId) : false
 
   return (
     <div className="relative flex h-full flex-col">
       <div className="mx-auto flex h-11 w-full max-w-2xl shrink-0 items-center justify-between px-2.5">
-        <button className="label flex h-10 items-center gap-1.5 px-2.5" onClick={() => useStore.getState().needAuth() && setHistory(true)}><Icon name="history" size={15} />Converses</button>
+        {user ? <button className="label flex h-10 items-center gap-1.5 px-2.5" onClick={() => setHistory(true)}><Icon name="history" size={15} />Converses</button> : <span />}
         <div className="flex">
           {conversationId && <IconButton icon="star" size={18} label={saved ? 'Treu de l’arxiu' : 'Destaca i guarda la conversa'} active={saved} onClick={() => toggleBookmark('conversation', conversationId)} />}
           {!empty && <IconButton icon="plus" size={19} label="Nova conversa" onClick={() => { haptic(); reset() }} />}
@@ -195,15 +225,20 @@ export default function Agent() {
       </div>
 
       <div ref={scroller} className="scroll flex-1">
-        <div className="mx-auto max-w-2xl px-5 pb-56">
+        <div className="mx-auto max-w-2xl px-5 pb-64">
           {empty ? (
             <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={soft} className="pt-8 md:pt-16">
-              <p className="label text-muted">Agent d’investigació</p>
-              <h1 className="display mt-3 text-[52px] md:text-[80px]">Què vols investigar<span className="text-accent">?</span></h1>
-              <p className="mt-5 max-w-[44ch] text-[15px] leading-snug text-muted">Pregunta sobre l’actualitat, enganxa una URL, adjunta un document o dicta la consulta. Activa Tallafocs per a una investigació amb contrast de fonts.</p>
-              <div className="mt-8 border-t border-line">
-                {SUGGESTIONS.map((s) => (
-                  <button key={s} onClick={() => { haptic(); setText(s.includes('URL') ? 'Analitza aquesta pàgina: ' : s) }} className="flex w-full items-center justify-between gap-4 border-b border-line py-3.5 text-left text-[15px]">{s}<Icon name="arrow" size={16} className="shrink-0 text-muted" /></button>
+              <h1 className="display text-[52px] md:text-[80px]">Què has sentit<span className="text-accent">?</span></h1>
+              <p className="mt-4 text-[16px] leading-snug text-muted">T’ho contrasto amb fonts.</p>
+              <div className="mt-8 grid grid-cols-2 gap-px border border-line bg-[var(--line)]">
+                {STARTERS.map((st) => (
+                  <motion.button key={st.run} type="button" whileTap={{ scale: 0.97 }} transition={spring} onClick={() => starter(st.run)} className="flex min-h-[112px] flex-col justify-between bg-bg p-3.5 text-left">
+                    <Icon name={st.icon} size={22} className={st.run === 'rumor' ? 'text-accent' : ''} />
+                    <span>
+                      <span className="block text-[15px] font-bold leading-tight">{st.label}</span>
+                      <span className="mt-1 block text-[13px] leading-tight text-muted">{st.hint}</span>
+                    </span>
+                  </motion.button>
                 ))}
               </div>
               {!!conversations.data?.length && (
@@ -232,12 +267,21 @@ export default function Agent() {
           ) : (
             <div className="space-y-8 pt-4">
               {messages.map((m, i) => m.role === 'user' ? (
-                <motion.div key={i} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={spring} className="ml-auto w-fit max-w-[88%] bg-surface px-4 py-3 text-[16px] leading-snug">{m.content}</motion.div>
+                <motion.div key={i} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={spring} className="ml-auto w-fit max-w-[88%]">
+                  {!!m.attached?.length && <div className="mb-1.5 flex flex-wrap justify-end gap-1.5">{m.attached.map((a, k) => a.preview ? <img key={k} src={a.preview} alt={a.filename} className="h-24 w-24 object-cover" /> : <span key={k} className="label inline-flex items-center gap-1.5 border border-line px-2 py-1.5"><Icon name="doc" size={12} />{a.filename}</span>)}</div>}
+                  {m.content && <div className="ml-auto w-fit bg-surface px-4 py-3 text-[16px] leading-snug">{m.content}</div>}
+                </motion.div>
               ) : (
                 <motion.div key={i} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={soft}>
                   <p className="label mb-3 flex items-center gap-1.5 text-muted"><span className={cx('h-1.5 w-1.5', m.tallafocs || m.research ? 'bg-accent' : 'bg-fg')} />{m.tallafocs || m.research ? 'Agent / Tallafocs' : 'Agent'}</p>
                   {m.tallafocs && m.live && (m.streaming || m.live.steps.length > 0) && <div className="mb-5"><ResearchLive live={m.live} running={!!m.streaming} /></div>}
                   {!m.tallafocs && m.streaming && !m.content && <Loader label={m.live?.steps.at(-1)?.label ?? 'Pensant'} />}
+                  {m.verdict && VERDICT_TEXT[m.verdict] && (
+                    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={soft} className={cx('mb-4 border-l-2 py-1 pl-3.5', VERDICT_TEXT[m.verdict].alert ? 'border-accent' : 'border-fg')}>
+                      <p className="headline text-[22px]">{VERDICT_TEXT[m.verdict].title}</p>
+                      <p className="mt-1.5 text-[14px] leading-snug text-muted">{VERDICT_TEXT[m.verdict].body}</p>
+                    </motion.div>
+                  )}
                   {m.content && <div className={cx('text-[17px] leading-[1.45]', m.streaming && 'cursor')}><Rich text={m.content} onCite={(n) => setCited(cited?.msg === i && cited.n === n ? null : { msg: i, n })} /></div>}
                   {m.error && <p className="mt-3 border border-accent p-3 text-[14px] leading-snug">{m.error}</p>}
                   {(() => {
@@ -287,37 +331,64 @@ export default function Agent() {
         </div>
       </div>
 
-      {/* Caixa d'escriptura flotant */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3">
-        <div className="pointer-events-auto mx-auto max-w-2xl border border-fg bg-bg">
-          <AnimatePresence initial={false}>
-            {(context || attachments.length > 0 || uploading) && (
-              <motion.div initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} transition={soft} className="overflow-hidden">
-                <div className="flex flex-wrap gap-2 border-b border-line p-2.5">
-                  {context && <span className="label inline-flex max-w-full items-center gap-1.5 border border-line px-2 py-1.5"><Icon name="noticies" size={12} /><span className="truncate">{context.title}</span><button aria-label="Treu el context" onClick={() => setContext(null)}><Icon name="close" size={11} /></button></span>}
-                  {attachments.map((a) => <span key={a.id} className="label inline-flex max-w-full items-center gap-1.5 border border-line px-2 py-1.5"><Icon name="clip" size={12} /><span className="truncate">{a.filename}</span><button aria-label="Treu l’adjunt" onClick={() => setAttachments((l) => l.filter((x) => x.id !== a.id))}><Icon name="close" size={11} /></button></span>)}
-                  {uploading && <Loader label="Llegint el document" />}
+      {/* Caixa d'escriptura flotant: el contingut s'esvaeix per sota amb un degradat */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0">
+        <div className="composer-fade h-14" />
+        <div className="bg-bg px-3 pb-3">
+          <div className="pointer-events-auto relative mx-auto max-w-2xl">
+            <AnimatePresence>
+              {menu && (
+                <motion.div initial={{ opacity: 0, y: 10, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98 }} transition={spring} style={{ transformOrigin: 'bottom left' }}
+                  className="absolute bottom-full left-0 z-10 mb-2 w-64 border border-fg bg-bg">
+                  {([['camera', 'Fes una foto', () => cameraInput.current?.click()], ['image', 'Tria de la galeria', () => photoInput.current?.click()], ['doc', 'Adjunta un document', () => fileInput.current?.click()]] as [string, string, () => void][]).map(([icon, label, run]) => (
+                    <button key={label} type="button" onClick={() => { haptic(); run() }} className="flex h-12 w-full items-center gap-3 border-b border-line px-3.5 text-left text-[15px] last:border-0"><Icon name={icon} size={19} />{label}</button>
+                  ))}
+                </motion.div>
+              )}
+            </AnimatePresence>
+            <div className={cx('border bg-bg transition-colors', tallafocs ? 'border-accent' : 'border-fg')}>
+              <AnimatePresence initial={false}>
+                {(context || attachments.length > 0 || uploading) && (
+                  <motion.div initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} transition={soft} className="overflow-hidden">
+                    <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3.5">
+                      {context && <span className="label inline-flex max-w-full items-center gap-1.5 border border-line px-2 py-1.5"><Icon name="noticies" size={12} /><span className="truncate">{context.title}</span><button aria-label="Treu el context" onClick={() => setContext(null)}><Icon name="close" size={11} /></button></span>}
+                      {attachments.map((a) => a.preview ? (
+                        <span key={a.key} className="relative block h-16 w-16">
+                          <img src={a.preview} alt={a.filename} className="h-full w-full object-cover" />
+                          <button aria-label="Treu la foto" onClick={() => setAttachments((l) => l.filter((x) => x.key !== a.key))} className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center bg-fg text-bg"><Icon name="close" size={10} /></button>
+                        </span>
+                      ) : (
+                        <span key={a.key} className="label inline-flex max-w-full items-center gap-1.5 border border-line px-2 py-1.5"><Icon name="doc" size={12} /><span className="truncate">{a.filename}</span><button aria-label="Treu l’adjunt" onClick={() => setAttachments((l) => l.filter((x) => x.key !== a.key))}><Icon name="close" size={11} /></button></span>
+                      ))}
+                      {uploading && <Loader label="Llegint" />}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+              <textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} rows={1}
+                placeholder={recording === 'rec' ? 'T’escolto…' : recording === 'wait' ? 'Transcrivint…' : tallafocs ? 'Quina afirmació vols investigar a fons?' : 'Pregunta o enganxa un rumor'}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); void send() } }}
+                className="composer-text block w-full resize-none bg-transparent px-4 pb-2 pt-4 text-[17px] outline-none placeholder:text-muted" />
+              <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1.5">
+                <div className="flex items-center gap-0.5">
+                  <input ref={fileInput} type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.csv,text/plain,application/pdf" onChange={(e) => upload(e.target.files)} />
+                  <input ref={photoInput} type="file" multiple hidden accept="image/*" onChange={(e) => upload(e.target.files)} />
+                  <input ref={cameraInput} type="file" hidden accept="image/*" capture="environment" onChange={(e) => upload(e.target.files)} />
+                  <IconButton icon={menu ? 'close' : 'plus'} size={20} label="Afegeix una foto o un document" active={menu} fill={false} onClick={() => { haptic(); setMenu(!menu) }} />
+                  <IconButton icon={recording === 'rec' ? 'stop' : 'mic'} size={20} label={recording === 'rec' ? 'Atura el dictat' : 'Dicta'} active={recording !== 'idle'} fill={false} onClick={dictate} className={recording === 'rec' ? 'animate-pulse text-accent' : ''} />
+                  <motion.button type="button" aria-pressed={tallafocs} onClick={() => { haptic('medium'); setTallafocs(!tallafocs) }} whileTap={{ scale: 0.94 }} transition={spring}
+                    className={cx('label ml-1.5 flex h-9 items-center gap-1.5 border px-3', tallafocs ? 'border-accent bg-accent font-bold text-[#0e0e0c]' : 'border-line text-muted')}>
+                    <Icon name="flame" size={15} fill={tallafocs} />Tallafocs
+                  </motion.button>
                 </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={1} placeholder={tallafocs ? 'Quina afirmació vols contrastar?' : 'Escriu una pregunta o enganxa una URL'}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); void send() } }}
-            ref={(el) => { if (el) { el.style.height = '0px'; el.style.height = `${Math.min(el.scrollHeight, 140)}px` } }}
-            className="block max-h-[140px] w-full resize-none bg-transparent px-3.5 pt-3.5 text-[16px] leading-snug outline-none placeholder:text-muted" />
-          <div className="flex items-center justify-between p-1.5">
-            <div className="flex items-center">
-              <input ref={fileInput} type="file" multiple hidden accept=".pdf,.docx,.txt,.md,.csv,text/plain,application/pdf" onChange={(e) => upload(e.target.files)} />
-              <IconButton icon="clip" size={19} label="Adjunta un document" onClick={() => fileInput.current?.click()} />
-              <IconButton icon={recording === 'rec' ? 'stop' : 'mic'} size={19} label={recording === 'rec' ? 'Atura el dictat' : 'Dicta'} active={recording !== 'idle'} fill={false} onClick={dictate} className={recording === 'rec' ? 'animate-pulse' : ''} />
-              <motion.button type="button" aria-pressed={tallafocs} onClick={() => { haptic('medium'); setTallafocs(!tallafocs) }} whileTap={{ scale: 0.94 }} transition={spring}
-                className={cx('label ml-1 flex h-8 items-center gap-1.5 border px-2.5', tallafocs ? 'border-accent bg-accent font-bold text-[#0e0e0c]' : 'border-line text-muted')}>
-                <Icon name="flame" size={14} fill={tallafocs} />Tallafocs
-              </motion.button>
+                {busy
+                  ? <IconButton icon="stop" label="Atura" onClick={() => abort.current?.abort()} className="h-11 w-11 bg-fg !text-bg" />
+                  : <IconButton icon="send" label="Envia" onClick={() => send()} className={cx('h-11 w-11 transition-colors', canSend ? 'bg-fg !text-bg' : 'bg-surface !text-muted')} />}
+              </div>
             </div>
-            {busy
-              ? <IconButton icon="stop" label="Atura" onClick={() => abort.current?.abort()} className="bg-fg !text-bg" />
-              : <IconButton icon="send" label="Envia" onClick={() => send()} className={cx('transition-colors', text.trim() ? 'bg-fg !text-bg' : 'bg-surface !text-muted')} />}
+            <AnimatePresence initial={false}>
+              {tallafocs && <motion.p initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={soft} className="label overflow-hidden text-accent"><span className="block pt-2">Investigació a fons · triga un minut</span></motion.p>}
+            </AnimatePresence>
           </div>
         </div>
       </div>

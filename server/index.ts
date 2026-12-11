@@ -5,9 +5,9 @@ import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { readFile } from 'node:fs/promises'
 import { db, env, userDb, userFromToken } from './db'
-import { ainaReady, chatStream, listModels, speak, transcribe, type ChatMessage } from './aina'
+import { ainaReady, chatStream, decide, listModels, speak, transcribe, type ChatMessage } from './aina'
 import { investigate, runEventTallafocs, type TfEvent } from './tallafocs'
-import { SourceBook, imageTone, extractUrls, fetchPage, keywords, searchIndexed, searchNews, type Source } from './search'
+import { SourceBook, imageTone, extractUrls, fetchPage, keywords, readImageText, searchIndexed, searchNews, searchWiki, type Source } from './search'
 
 const app = new Hono()
 
@@ -26,6 +26,13 @@ function limited(key: string, max: number, windowMs = 60_000) {
   list.push(now)
   hits.set(key, list)
   return list.length > max
+}
+
+const ipOf = (c: Context) => c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'anon'
+/** Qui fa la petició: l'usuari amb sessió, o un convidat identificat per IP (límits més estrets, res desat). */
+async function caller(c: Context) {
+  const auth = await requireUser(c)
+  return { auth, key: auth ? auth.user.id : `ip:${ipOf(c)}` }
 }
 
 app.use('/api/*', async (c, next) => {
@@ -47,32 +54,51 @@ Regles:
 - Basa't en les fonts numerades que se't proporcionen i cita-les amb [n] just després de cada dada.
 - Si les fonts no permeten respondre, digues-ho obertament. No inventis fets, xifres, citacions ni enllaços.
 - Distingeix fets confirmats, informació no confirmada, discrepàncies entre fonts i opinions.
-- No diguis a l'usuari què ha de pensar: dona-li les eines per valorar-ho.`
+- No diguis a l'usuari què ha de pensar: dona-li les eines per valorar-ho.
+- Sigues breu: de dos a cinc frases, o una llista curta. Sense introduccions.`
+
+const RUMOR_SYSTEM = `Ets l'Agent de Punt i Coma. L'usuari et porta una afirmació o un rumor perquè el contrastis amb les fonts numerades. Respons en català, en un màxim de quatre frases, sense introduccions.
+- Primera frase en negreta (**...**): digues si les fonts confirmen l'afirmació, la desmenteixen, o si cap font en parla.
+- Si cap font recull l'afirmació: digues que no has trobat cap mitjà ni cap font oficial que la publiqui, que no està confirmada i que té tota l'aparença d'un rumor o d'una notícia falsa. No diguis que és falsa amb certesa: digues que no n'hi ha cap evidència.
+- Després explica en una o dues frases de què parlen realment les fonts més properes, posant la citació [n] al final de cada frase.
+- Parla en primera persona («no he trobat»). Un adjunt de l'usuari no és una font: no el citis com a prova.
+- No inventis fets, xifres, declaracions ni enllaços. No diguis a l'usuari què ha de pensar.`
+
+const VERDICTS = ['Cap font en parla', 'Les fonts ho confirmen', 'Les fonts ho desmenteixen'] as const
 
 app.post('/api/agent', async (c) => {
-  const auth = await requireUser(c)
-  if (!auth) return c.json({ error: 'Cal iniciar sessió' }, 401)
-  if (limited(`agent:${auth.user.id}`, 12)) return c.json({ error: 'Massa peticions. Torna-ho a provar d\'aquí a un minut.' }, 429)
-  const body = await c.req.json<{ conversationId?: string; message: string; eventId?: string; tallafocs?: boolean; attachmentIds?: string[]; regenerate?: boolean }>()
-  const message = (body.message ?? '').trim().slice(0, 6000)
+  const { auth, key } = await caller(c)
+  const body = await c.req.json<{ conversationId?: string; message: string; eventId?: string; tallafocs?: boolean; attachmentIds?: string[]; regenerate?: boolean; inline?: { filename: string; text: string }[]; history?: { role: 'user' | 'assistant'; content: string }[] }>()
+  if (limited(`agent:${key}`, auth ? 12 : 5)) return c.json({ error: 'Massa peticions. Torna-ho a provar d\'aquí a un minut.' }, 429)
+  if (!auth && limited(`agent-day:${key}`, 40, 24 * 3600_000)) return c.json({ error: 'Has arribat al límit de consultes sense compte per avui. Inicia sessió per continuar.' }, 429)
+  if (!auth && body.tallafocs && limited(`agent-tf:${key}`, 4, 3600_000)) return c.json({ error: 'Sense compte pots fer quatre investigacions de Tallafocs per hora. Inicia sessió per fer-ne més.' }, 429)
+  const inline = (body.inline ?? []).slice(0, 4).map((a) => ({ filename: String(a.filename ?? 'Adjunt').slice(0, 120), text: String(a.text ?? '').slice(0, 20000) })).filter((a) => a.text.trim())
+  const message = (body.message ?? '').trim().slice(0, 6000) || (inline.length ? 'Contrasta el que diu aquest adjunt.' : '')
   if (!message) return c.json({ error: 'Missatge buit' }, 400)
-  const u = userDb(auth.token)
+  const u = auth ? userDb(auth.token) : null
 
   return streamSSE(c, async (stream) => {
     const send = (data: unknown) => stream.writeSSE({ data: JSON.stringify(data) })
     const abort = new AbortController()
     stream.onAbort(() => abort.abort())
     try {
-      // Conversa (RLS: sempre com l'usuari)
-      let conversationId = body.conversationId
-      if (!conversationId) {
-        const { data, error } = await u.from('conversations').insert({ title: message.slice(0, 70), event_id: body.eventId ?? null }).select('id').single()
-        if (error || !data) throw new Error('No s\'ha pogut crear la conversa')
-        conversationId = data.id as string
+      // Conversa (RLS: sempre com l'usuari). Sense sessió no es desa res: l'historial arriba del client.
+      let conversationId = body.conversationId ?? null
+      let history: { role: string; content: string }[] = []
+      if (u) {
+        if (!conversationId) {
+          const { data, error } = await u.from('conversations').insert({ title: message.slice(0, 70), event_id: body.eventId ?? null }).select('id').single()
+          if (error || !data) throw new Error('No s\'ha pogut crear la conversa')
+          conversationId = data.id as string
+        }
+        history = ((await u.from('messages').select('role,content').eq('conversation_id', conversationId).order('created_at', { ascending: false }).limit(8)).data ?? []).reverse()
+        if (!body.regenerate) await u.from('messages').insert({ conversation_id: conversationId, role: 'user', content: message })
+      } else {
+        conversationId = null
+        history = (body.history ?? []).slice(-6).filter((m) => m.role === 'user' || m.role === 'assistant').map((m) => ({ role: m.role, content: String(m.content ?? '') }))
       }
-      const { data: history } = await u.from('messages').select('role,content').eq('conversation_id', conversationId).order('created_at', { ascending: false }).limit(8)
-      if (!body.regenerate) await u.from('messages').insert({ conversation_id: conversationId, role: 'user', content: message })
       await send({ type: 'meta', conversationId })
+      const reader = u ?? await db()
 
       // Context: notícia, URLs, adjunts i cerca
       const book = new SourceBook()
@@ -80,8 +106,8 @@ app.post('/api/agent', async (c) => {
       await send({ type: 'step', id: 'gather', label: 'Reunint fonts', status: 'running' })
       let subject = message
       if (body.eventId) {
-        const { data: ev } = await u.from('events').select('title,summary').eq('id', body.eventId).single()
-        const { data: links } = await u.from('event_articles').select('articles(url,title,description,published_at,sources(name))').eq('event_id', body.eventId)
+        const { data: ev } = await reader.from('events').select('title,summary').eq('id', body.eventId).single()
+        const { data: links } = await reader.from('event_articles').select('articles(url,title,description,published_at,sources(name))').eq('event_id', body.eventId)
         book.add((links ?? []).map((l) => {
           const a = l.articles as unknown as { url: string; title: string; description: string | null; published_at: string; sources: { name: string } }
           return { url: a.url, title: a.title, source: a.sources?.name ?? 'Font', snippet: (a.description ?? a.title).slice(0, 500), kind: 'article' as const, published_at: a.published_at }
@@ -91,18 +117,39 @@ app.post('/api/agent', async (c) => {
       const pages = (await Promise.all(extractUrls(message).map(fetchPage))).filter((p) => p !== null)
       book.add(pages, onSource)
       if (pages.length) subject += `\n\nContingut de les pàgines indicades:\n${pages.map((p) => `${p.title}: ${p.snippet.slice(0, 1500)}`).join('\n')}`
-      if (body.attachmentIds?.length) {
+      if (u && body.attachmentIds?.length) {
         const { data: atts } = await u.from('attachments').select('id,filename,extracted_text').in('id', body.attachmentIds.slice(0, 4))
         await u.from('attachments').update({ conversation_id: conversationId }).in('id', body.attachmentIds.slice(0, 4))
         book.add((atts ?? []).filter((a) => a.extracted_text).map((a) => ({ url: `attachment:${a.id}`, title: a.filename, source: 'Document adjunt', snippet: String(a.extracted_text).slice(0, 5000), kind: 'document' as const })), onSource)
         if (atts?.length) subject += `\n\nDocuments adjunts:\n${atts.map((a) => `${a.filename}: ${String(a.extracted_text ?? '').slice(0, 2000)}`).join('\n')}`
       }
-      const q = keywords(message)
+      if (inline.length) {
+        book.add(inline.map((a, i) => ({ url: `attachment:inline-${i}`, title: a.filename, source: 'Adjunt', snippet: a.text.slice(0, 5000), kind: 'document' as const })), onSource)
+        subject += `\n\nText dels adjunts:\n${inline.map((a) => `${a.filename}: ${a.text.slice(0, 2000)}`).join('\n')}`
+      }
+      // CatDecide: és una pregunta o una afirmació que cal contrastar?
+      const claimText = inline.length && message.length < 60 ? `${message} ${inline[0].text.slice(0, 400)}` : message
+      const intent = ainaReady() && !body.eventId ? await decide(claimText.slice(0, 600), 'Què fa aquest missatge?', ['Fa una pregunta', 'Afirma un fet o un rumor que cal contrastar']) : null
+      const rumor = intent?.choice.startsWith('Afirma') === true && intent.p >= 0.6
+      // Sense la fórmula d'entrada («he vist que», «diuen que»…), que només embruta la cerca
+      const core = claimText.replace(/^\s*(ei[,!]?\s*)?((he|hem) (vist|llegit|sentit)|m'han dit|em diuen|diuen|es diu|corre el rumor|és (veritat|cert)|he visto|dicen|me han dicho)\s+(que\s+)?/i, '')
+      const q = keywords(core)
       if (q.split(' ').length >= 2 || !book.list.length) {
-        const [indexed, news] = await Promise.all([searchIndexed(q), searchNews(q, 'ca', 5)])
-        book.add([...indexed, ...news], onSource)
+        const short = keywords(core, 5)
+        const [indexed, news, more, es, wiki] = await Promise.all([
+          searchIndexed(q), searchNews(q, 'ca', 5),
+          rumor && short !== q ? Promise.all([searchIndexed(short), searchNews(short, 'ca', 4)]).then((r) => r.flat()) : Promise.resolve([]),
+          rumor ? searchNews(short, 'es', 4) : Promise.resolve([]), rumor ? searchWiki(short, 1) : Promise.resolve([]),
+        ])
+        book.add([...indexed, ...news, ...more, ...es, ...wiki], onSource)
       }
       await send({ type: 'step', id: 'gather', label: 'Fonts reunides', status: 'done', detail: `${book.list.length} fonts` })
+      // CatDecide: què diuen les fonts sobre el rumor? (es mostra a part, abans de la resposta)
+      if (rumor && !body.tallafocs) {
+        const heads = book.list.filter((x) => x.kind !== 'document').slice(0, 10).map((x) => `- ${x.title}`).join('\n')
+        const v = heads ? await decide(`Afirmació: ${claimText.slice(0, 300)}\nTitulars trobats:\n${heads}`, 'Què diuen els titulars sobre l\'afirmació?', [...VERDICTS]) : { choice: VERDICTS[0], p: 1 }
+        if (v) await send({ type: 'stance', verdict: v.choice, p: v.p })
+      }
 
       let content = ''
       let research: Record<string, unknown> | null = null
@@ -116,27 +163,30 @@ app.post('/api/agent', async (c) => {
         const r = await investigate(subject, book, emit, abort.signal)
         content = r.conclusion
         const c0 = await db()
-        const { data: tf } = await c0.from('tallafocs').insert({
+        const { data: tf } = !u ? { data: null } : await c0.from('tallafocs').insert({
           conversation_id: conversationId, status: 'completat', conclusion: r.conclusion, steps: r.steps, sources_consulted: r.sources,
           model: env.models.alia, trigger: 'agent', completed_at: new Date().toISOString(),
         }).select('id').single()
         research = { tallafocsId: tf?.id ?? null, claims: r.claims, espurnes: r.espurnes }
       } else {
         const msgs: ChatMessage[] = [
-          { role: 'system', content: AGENT_SYSTEM },
-          ...((history ?? []).reverse().map((m) => ({ role: m.role as 'user' | 'assistant', content: String(m.content).slice(0, 1500) }))),
+          { role: 'system', content: rumor ? RUMOR_SYSTEM : AGENT_SYSTEM },
+          ...(history.map((m) => ({ role: m.role as 'user' | 'assistant', content: String(m.content).slice(0, 1500) }))),
           { role: 'user', content: `${subject}\n\nFonts disponibles:\n${book.list.slice(0, 12).map((s) => `[${s.n}] ${s.source} — ${s.title}: ${s.snippet.slice(0, s.kind === 'article' ? 500 : 1800)}`).join('\n') || '(cap font trobada)'}` },
         ]
-        for await (const t of chatStream(msgs, { model: env.models.prelude, maxTokens: 900, signal: abort.signal })) {
+        for await (const t of chatStream(msgs, { model: env.models.prelude, maxTokens: 600, signal: abort.signal })) {
           content += t
           await send({ type: 'token', text: t })
         }
       }
 
       const citations = book.list.map(({ n, url, title, source, kind }) => ({ n, url, title, source, kind }))
-      const { data: saved } = await u.from('messages').insert({ conversation_id: conversationId, role: 'assistant', content, citations, research }).select('id').single()
-      await u.from('conversations').update({ updated_at: new Date().toISOString() }).eq('id', conversationId)
-      await send({ type: 'done', messageId: saved?.id ?? null, conversationId })
+      let messageId: string | null = null
+      if (u) {
+        messageId = (await u.from('messages').insert({ conversation_id: conversationId, role: 'assistant', content, citations, research }).select('id').single()).data?.id ?? null
+        await u.from('conversations').update({ updated_at: new Date().toISOString() }).eq('id', conversationId)
+      }
+      await send({ type: 'done', messageId, conversationId })
     } catch (e) {
       if (!abort.signal.aborted) await send({ type: 'error', message: (e as Error).message })
     }
@@ -168,9 +218,8 @@ app.post('/api/tallafocs/:eventId', async (c) => {
 
 // ───────────────────────── Veu
 app.post('/api/stt', async (c) => {
-  const auth = await requireUser(c)
-  if (!auth) return c.json({ error: 'Cal iniciar sessió' }, 401)
-  if (limited(`stt:${auth.user.id}`, 10)) return c.json({ error: 'Massa peticions' }, 429)
+  const { auth, key } = await caller(c)
+  if (limited(`stt:${key}`, auth ? 10 : 5)) return c.json({ error: 'Massa peticions' }, 429)
   const form = await c.req.formData()
   const file = form.get('file')
   if (!(file instanceof File) || file.size > 25 * 1024 * 1024) return c.json({ error: 'Àudio no vàlid' }, 400)
@@ -179,9 +228,8 @@ app.post('/api/stt', async (c) => {
 })
 
 app.post('/api/tts', async (c) => {
-  const auth = await requireUser(c)
-  if (!auth) return c.json({ error: 'Cal iniciar sessió' }, 401)
-  if (limited(`tts:${auth.user.id}`, 10)) return c.json({ error: 'Massa peticions' }, 429)
+  const { auth, key } = await caller(c)
+  if (limited(`tts:${key}`, auth ? 10 : 4)) return c.json({ error: 'Massa peticions' }, 429)
   const { text } = await c.req.json<{ text: string }>()
   if (!text?.trim()) return c.json({ error: 'Text buit' }, 400)
   try {
@@ -192,13 +240,14 @@ app.post('/api/tts', async (c) => {
 
 // ───────────────────────── Adjunts (PDF, DOCX, text)
 app.post('/api/attachments', async (c) => {
-  const auth = await requireUser(c)
-  if (!auth) return c.json({ error: 'Cal iniciar sessió' }, 401)
+  const { auth, key } = await caller(c)
+  if (limited(`att:${key}`, auth ? 12 : 6)) return c.json({ error: 'Massa fitxers seguits. Espera un minut.' }, 429)
   const form = await c.req.formData()
   const file = form.get('file')
   if (!(file instanceof File) || file.size > 20 * 1024 * 1024) return c.json({ error: 'Fitxer no vàlid (màxim 20 MB)' }, 400)
   const buf = new Uint8Array(await file.arrayBuffer())
   const name = file.name.toLowerCase()
+  const image = file.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|gif)$/.test(name)
   let text = ''
   try {
     if (name.endsWith('.pdf')) {
@@ -209,8 +258,14 @@ app.post('/api/attachments', async (c) => {
       text = (await mammoth.extractRawText({ buffer: Buffer.from(buf) })).value
     } else if (/\.(txt|md|csv|json|html?)$/.test(name) || file.type.startsWith('text/')) {
       text = new TextDecoder().decode(buf)
-    } else return c.json({ error: 'Format no compatible. Formats admesos: PDF, DOCX, TXT, MD, CSV.' }, 415)
-  } catch { return c.json({ error: 'No s\'ha pogut llegir el document.' }, 422) }
+    } else if (image) {
+      text = await readImageText(buf)
+      if (text.replace(/\s/g, '').length < 12) return c.json({ error: 'No he trobat text llegible a la imatge. Prova amb una captura o una foto on es llegeixi bé el titular.' }, 422)
+    } else return c.json({ error: 'Format no compatible. Formats admesos: imatges, PDF, DOCX, TXT, MD, CSV.' }, 415)
+  } catch { return c.json({ error: image ? 'No s\'ha pogut llegir la imatge.' : 'No s\'ha pogut llegir el document.' }, 422) }
+  text = text.replace(/[ \t]+/g, ' ').trim()
+  // Imatges i convidats: només es retorna el text llegit, no es desa cap fitxer
+  if (image || !auth) return c.json({ id: null, filename: file.name.slice(0, 200) || (image ? 'Imatge' : 'Document'), text: text.slice(0, 20000), chars: text.length, image })
   const u = userDb(auth.token)
   const path = `${auth.user.id}/${crypto.randomUUID()}-${file.name.replace(/[^\w.-]+/g, '_').slice(-80)}`
   const up = await u.storage.from('attachments').upload(path, buf, { contentType: file.type || 'application/octet-stream' })
