@@ -116,6 +116,15 @@ function Auth() {
     }
     setBusy(false)
   }
+  // Només es mostren els proveïdors que el projecte de Supabase té realment activats.
+  const { data: providers = [] } = useQuery({
+    queryKey: ['auth-providers'], staleTime: 300_000,
+    queryFn: async () => {
+      const r = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/auth/v1/settings`, { headers: { apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY } })
+      const ext = ((await r.json()) as { external?: Record<string, boolean> }).external ?? {}
+      return (['google', 'apple'] as const).filter((p) => ext[p])
+    },
+  })
   const oauth = async (provider: 'google' | 'apple') => {
     haptic()
     const { error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: location.origin } })
@@ -135,11 +144,14 @@ function Auth() {
       </form>
       {(mode === 'signin' || mode === 'signup') && (
         <>
-          <div className="label my-5 flex items-center gap-3 text-muted"><span className="h-px flex-1 bg-line" />o<span className="h-px flex-1 bg-line" /></div>
-          <div className="grid grid-cols-2 gap-3">
-            <Button variant="line" onClick={() => oauth('google')}>Google</Button>
-            <Button variant="line" onClick={() => oauth('apple')}>Apple</Button>
-          </div>
+          {providers.length > 0 && (
+            <>
+              <div className="label my-5 flex items-center gap-3 text-muted"><span className="h-px flex-1 bg-line" />o<span className="h-px flex-1 bg-line" /></div>
+              <div className={cx('grid gap-3', providers.length > 1 && 'grid-cols-2')}>
+                {providers.map((p) => <Button key={p} variant="line" onClick={() => oauth(p)}>{p === 'google' ? 'Google' : 'Apple'}</Button>)}
+              </div>
+            </>
+          )}
         </>
       )}
       <div className="mt-6 flex flex-col items-start gap-3 text-[14px]">

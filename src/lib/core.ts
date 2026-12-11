@@ -45,8 +45,8 @@ export const catName = (slug: string | null) => CATEGORIES.find(([s]) => s === s
 export const VERIFICATION: Record<FeedEvent['verification_status'], string> = {
   pendent: 'Sense verificar',
   en_curs: 'Tallafocs en curs',
-  sense_espurnes: 'Verificada sense Espurnes',
-  amb_espurnes: 'Verificada amb Espurnes',
+  sense_espurnes: 'Verificada',
+  amb_espurnes: 'Verificada',
   no_concloent: 'Verificació no concloent',
 }
 export const VERDICT: Record<string, string> = {

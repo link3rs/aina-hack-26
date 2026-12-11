@@ -65,7 +65,7 @@ export default function Agent() {
   const { value: reaction, react } = useReact('message')
 
   const conversations = useQuery({
-    queryKey: ['conversations', user?.id], enabled: !!user && history,
+    queryKey: ['conversations', user?.id], enabled: !!user,
     queryFn: async () => (await supabase.from('conversations').select('id,title,updated_at,event_id').order('updated_at', { ascending: false }).limit(60)).data ?? [],
   })
 
@@ -187,7 +187,7 @@ export default function Agent() {
   return (
     <div className="relative flex h-full flex-col">
       <div className="mx-auto flex h-11 w-full max-w-2xl shrink-0 items-center justify-between px-2.5">
-        <button className="label flex h-10 items-center gap-1.5 px-2.5" onClick={() => useStore.getState().needAuth() && setHistory(true)}><Icon name="history" size={15} />Historial</button>
+        <button className="label flex h-10 items-center gap-1.5 px-2.5" onClick={() => useStore.getState().needAuth() && setHistory(true)}><Icon name="history" size={15} />Converses</button>
         <div className="flex">
           {conversationId && <IconButton icon="star" size={18} label={saved ? 'Treu de l’arxiu' : 'Destaca i guarda la conversa'} active={saved} onClick={() => toggleBookmark('conversation', conversationId)} />}
           {!empty && <IconButton icon="plus" size={19} label="Nova conversa" onClick={() => { haptic(); reset() }} />}
@@ -206,6 +206,28 @@ export default function Agent() {
                   <button key={s} onClick={() => { haptic(); setText(s.includes('URL') ? 'Analitza aquesta pàgina: ' : s) }} className="flex w-full items-center justify-between gap-4 border-b border-line py-3.5 text-left text-[15px]">{s}<Icon name="arrow" size={16} className="shrink-0 text-muted" /></button>
                 ))}
               </div>
+              {!!conversations.data?.length && (
+                <section className="mt-10">
+                  <div className="flex items-end justify-between">
+                    <h2 className="label text-muted">Les teves converses</h2>
+                    {conversations.data.length > 5 && <button className="label underline underline-offset-4" onClick={() => setHistory(true)}>Totes ({conversations.data.length})</button>}
+                  </div>
+                  <ul className="mt-3 border-t border-line">
+                    {conversations.data.slice(0, 5).map((c) => (
+                      <li key={c.id} className="border-b border-line">
+                        <button className="flex w-full items-center gap-3 py-3.5 text-left" onClick={() => { haptic(); void loadConversation(c.id) }}>
+                          <Icon name="history" size={16} className="shrink-0 text-muted" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-[15px] font-bold">{c.title}</span>
+                            <span className="label mt-1 block text-muted">{ago(c.updated_at)}{c.event_id ? ' / sobre una notícia' : ''}</span>
+                          </span>
+                          <Icon name="arrow" size={15} className="shrink-0 text-muted" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
             </motion.div>
           ) : (
             <div className="space-y-8 pt-4">

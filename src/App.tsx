@@ -134,7 +134,7 @@ export default function App() {
   return (
     <LayoutGroup>
       <div className="flex h-full flex-col">
-        <header className="pt-safe z-20 shrink-0 border-b border-line bg-bg">
+        <header className="pt-safe z-20 shrink-0 bg-bg">
           <div className="mx-auto flex h-[52px] max-w-6xl items-center justify-between pl-5 pr-2.5">
             <button className="flex items-baseline gap-1.5 text-[19px] font-bold tracking-[-0.04em]" onClick={() => go('noticies')} aria-label="Veu del Poble, inici">
               Veu del Poble<span className="h-2 w-2 bg-accent" />

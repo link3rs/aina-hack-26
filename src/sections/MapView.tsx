@@ -11,7 +11,7 @@ import { Icon, IconButton, Status, soft, spring } from '../components/ui'
 const STYLE = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' }
 const INK = { light: { fg: '#0e0e0c', bg: '#f4f2ec' }, dark: { fg: '#edebe4', bg: '#0c0c0b' } }
 const ACCENT = '#ff4a1c'
-const SCOPES: [string, string, [number, number], number][] = [['local', 'Local', [2.17, 41.39], 10], ['nacional', 'Nacional', [1.75, 41.75], 7.1], ['internacional', 'Internacional', [8, 38], 2.3]]
+const HOME: { center: [number, number]; zoom: number } = { center: [1.75, 41.75], zoom: 7.1 }
 const PERIODS: [number, string][] = [[24, '24 h'], [72, '3 dies'], [168, '7 dies']]
 
 const isDark = () => document.documentElement.dataset.theme === 'dark'
@@ -47,7 +47,6 @@ export default function MapView() {
   const [picked, setPicked] = useState<FeedEvent[]>([])
   const [hours, setHours] = useState(72)
   const [cat, setCat] = useState('')
-  const [scope, setScope] = useState('nacional')
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const filters = useRef({ hours, cat })
@@ -81,7 +80,7 @@ export default function MapView() {
   }
 
   useEffect(() => {
-    const map = new MlMap({ container: el.current!, style: STYLE[isDark() ? 'dark' : 'light'], center: SCOPES[1][2], zoom: SCOPES[1][3], attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxZoom: 15 })
+    const map = new MlMap({ container: el.current!, style: STYLE[isDark() ? 'dark' : 'light'], center: HOME.center, zoom: HOME.zoom, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxZoom: 15 })
     mapRef.current = map
     map.touchZoomRotate.disableRotation()
     let t = 0
@@ -152,7 +151,6 @@ export default function MapView() {
     navigator.geolocation.getCurrentPosition((p) => {
       const center: [number, number] = [p.coords.longitude, p.coords.latitude]
       set({ locationEnabled: true })
-      setScope('local')
       if (!me.current) {
         const dot = document.createElement('div')
         dot.style.cssText = `width:14px;height:14px;background:${ACCENT};border:2px solid ${INK[isDark() ? 'dark' : 'light'].bg};box-shadow:0 0 0 1px ${ACCENT}`
@@ -171,7 +169,7 @@ export default function MapView() {
       const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&accept-language=ca&q=${encodeURIComponent(query)}`)
       const [hit] = (await res.json()) as { boundingbox: string[] }[]
       if (!hit) toast('No s’ha trobat aquesta ubicació')
-      else { const [s, n, w, ea] = hit.boundingbox.map(Number); mapRef.current?.fitBounds([[w, s], [ea, n]], { padding: 40, maxZoom: 12, duration: reducedMotion() ? 0 : 1200 }); setScope('') }
+      else { const [s, n, w, ea] = hit.boundingbox.map(Number); mapRef.current?.fitBounds([[w, s], [ea, n]], { padding: 40, maxZoom: 12, duration: reducedMotion() ? 0 : 1200 }) }
     } catch { toast('La cerca d’ubicacions no està disponible') }
     setSearching(false)
   }
@@ -186,14 +184,6 @@ export default function MapView() {
           <IconButton icon="locate" label="Notícies a prop meu" onClick={locate} className="h-12 w-12 border-l border-line" />
         </form>
         <div className="scroll pointer-events-auto mt-2 flex gap-2 overflow-x-auto">
-          <div className="flex shrink-0 border border-line bg-bg">
-            {SCOPES.map(([id, label, center, zoom]) => (
-              <button key={id} onClick={() => { haptic(); setScope(id); mapRef.current?.flyTo({ center: id === 'local' && me.current ? me.current.getLngLat() : center, zoom, duration: reducedMotion() ? 0 : 1300 }) }}
-                className={cx('label relative h-9 px-3', scope === id ? 'text-bg' : 'text-fg')}>
-                {scope === id && <motion.span layoutId="map-scope" className="absolute inset-0 bg-fg" transition={spring} />}<span className="relative">{label}</span>
-              </button>
-            ))}
-          </div>
           <div className="flex shrink-0 border border-line bg-bg">
             {PERIODS.map(([h, label]) => <button key={h} onClick={() => { haptic(); setHours(h) }} className={cx('label h-9 px-3', hours === h ? 'bg-fg text-bg' : '')}>{label}</button>)}
           </div>

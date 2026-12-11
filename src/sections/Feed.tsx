@@ -54,9 +54,6 @@ export function Facts({ event }: { event: FeedEvent }) {
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
       <span className="label num text-fg"><b className="text-[13px]">{event.independent_sources}</b> fonts independents</span>
       <Status event={event} />
-      {event.espurnes_count > 0 && (
-        <span className="label num inline-flex items-center gap-1 text-accent"><Icon name="spark" size={13} />{event.espurnes_count} {event.espurnes_count === 1 ? 'Espurna' : 'Espurnes'}</span>
-      )}
     </div>
   )
 }
@@ -183,7 +180,6 @@ export default function Feed() {
               {heading}<span className="text-accent">.</span>
             </motion.h1>
           </AnimatePresence>
-          {filter === 'tot' && <p className="mt-3 text-[14px] leading-snug text-muted">Només notícies publicades per tres fonts independents o més.</p>}
         </header>
 
         {feed.isPending && <><CardSkeleton hero /><CardSkeleton /><CardSkeleton /></>}

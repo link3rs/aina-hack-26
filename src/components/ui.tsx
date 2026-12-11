@@ -82,10 +82,14 @@ export function Button({ children, onClick, variant = 'solid', disabled, type = 
 /** Estat de verificació: quadrat indicador + text. Mai una puntuació. */
 export function Status({ event, className }: { event: Pick<FeedEvent, 'verification_status' | 'espurnes_count'>; className?: string }) {
   const s = event.verification_status
+  const n = event.espurnes_count
   return (
-    <span className={cx('label inline-flex items-center gap-1.5', s === 'amb_espurnes' ? 'text-accent' : s === 'pendent' ? 'text-muted' : 'text-fg', className)}>
-      <span className={cx('h-1.5 w-1.5', s === 'pendent' ? 'border border-muted' : s === 'amb_espurnes' ? 'bg-accent' : s === 'en_curs' ? 'animate-pulse bg-accent' : 'bg-fg')} />
-      {VERIFICATION[s]}
+    <span className={cx('inline-flex flex-wrap items-center gap-x-4 gap-y-1.5', className)}>
+      <span className={cx('label inline-flex items-center gap-1.5', s === 'pendent' ? 'text-muted' : 'text-fg')}>
+        <span className={cx('h-1.5 w-1.5', s === 'pendent' ? 'border border-muted' : s === 'en_curs' ? 'animate-pulse bg-accent' : 'bg-fg')} />
+        {VERIFICATION[s]}
+      </span>
+      {n > 0 && <span className="label num inline-flex items-center gap-1 text-accent"><Icon name="spark" size={13} />{n} {n === 1 ? 'Espurna' : 'Espurnes'}</span>}
     </span>
   )
 }
