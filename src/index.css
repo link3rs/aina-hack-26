@@ -81,6 +81,7 @@
 .tab-pane.is-active { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition: opacity .16s ease, transform .22s ease, visibility 0s; }
 @media (prefers-reduced-motion: reduce) { .tab-pane { transition: none; transform: none; } }
 .pt-safe { padding-top: env(safe-area-inset-top); }
+.detail-cap { height: calc(env(safe-area-inset-top) + 48px); }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 /* Barra inferior: se solapa en part amb la zona de l'indicador d'inici, com les barres natives d'iOS. */
 .pb-nav { padding-bottom: max(calc(env(safe-area-inset-bottom) - 20px), 0px); }

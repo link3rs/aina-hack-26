@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { db, env, userDb, userFromToken } from './db'
 import { ainaReady, chatStream, listModels, speak, transcribe, type ChatMessage } from './aina'
 import { investigate, runEventTallafocs, type TfEvent } from './tallafocs'
-import { SourceBook, extractUrls, fetchPage, keywords, searchIndexed, searchNews, type Source } from './search'
+import { SourceBook, imageTone, extractUrls, fetchPage, keywords, searchIndexed, searchNews, type Source } from './search'
 
 const app = new Hono()
 
@@ -34,6 +34,12 @@ app.use('/api/*', async (c, next) => {
 })
 
 app.get('/api/health', (c) => c.json({ ok: true, aina: ainaReady(), models: env.models }))
+
+app.get('/api/image-tone', async (c) => {
+  const tone = await imageTone(c.req.query('u') ?? '')
+  c.header('Cache-Control', 'public, max-age=86400')
+  return c.json(tone ?? { tone: 'dark', color: null })
+})
 
 // ───────────────────────── Agent
 const AGENT_SYSTEM = `Ets l'Agent de Punt i Coma, un assistent d'investigació de l'actualitat. Respons sempre en català, de manera clara i concisa.

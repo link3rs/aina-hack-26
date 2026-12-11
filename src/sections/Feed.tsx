@@ -169,8 +169,16 @@ export default function Feed() {
     if (dy > 0 && scroller.current!.scrollTop <= 0) pull.set(dy * 0.45)
   }
   const onTouchEnd = () => {
-    if (pull.get() > 62) { haptic('medium'); void feed.refetch() }
-    animate(pull, 0, { type: 'spring', stiffness: 300, damping: 30 })
+    if (pull.get() > 62) {
+      haptic('medium')
+      const before = new Set((feed.data?.pages.flat() ?? []).map((e) => e.id))
+      animate(pull, 84, { type: 'spring', stiffness: 300, damping: 30 })
+      void feed.refetch().then((r) => {
+        const fresh = (r.data?.pages.flat() ?? []).filter((e) => !before.has(e.id)).length
+        useStore.getState().toast(r.error ? 'No s’ha pogut actualitzar' : fresh ? `${fresh} ${fresh === 1 ? 'notícia nova' : 'notícies noves'}` : 'Ja estàs al dia')
+        animate(pull, 0, { type: 'spring', stiffness: 300, damping: 30 })
+      })
+    } else animate(pull, 0, { type: 'spring', stiffness: 300, damping: 30 })
     startY.current = null
   }
 

@@ -66,7 +66,7 @@ export const REPORT_TYPES: [string, string][] = [
   ['tecnic', 'Problema tècnic'], ['altres', 'Altres'],
 ]
 export const REPORT_STATUS: Record<string, string> = { rebut: 'Rebut', pendent: 'Pendent de revisió', en_revisio: 'En revisió', resolt: 'Resolt', descartat: 'Descartat' }
-export const PRECISION: Record<string, string> = { exacta: '', municipi: 'Ubicació a nivell de municipi', comarca: 'Ubicació aproximada (comarca)', regio: 'Ubicació aproximada (regió)', pais: 'Ubicació aproximada (país)' }
+export const PRECISION: Record<string, string> = { exacta: '', municipi: '', comarca: 'Ubicació aproximada (comarca)', regio: 'Ubicació aproximada (regió)', pais: 'Ubicació aproximada (país)' }
 
 // ───────────────────────── Format
 const rtf = new Intl.RelativeTimeFormat('ca', { numeric: 'auto' })

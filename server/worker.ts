@@ -3,7 +3,7 @@ import { ainaReady } from './aina'
 import { runIngestion } from './ingest'
 import { enqueuePending, verifyCycle } from './queue'
 
-const INGEST_EVERY_MIN = Number(process.env.INGEST_EVERY_MIN ?? 15)
+const INGEST_EVERY_MIN = Number(process.env.INGEST_EVERY_MIN ?? 5)
 const AUTO_VERIFY_PER_CYCLE = Number(process.env.AUTO_VERIFY_PER_CYCLE ?? 6)
 const VERIFY_CONCURRENCY = Number(process.env.VERIFY_CONCURRENCY ?? 2)
 const once = process.argv.includes('--once')

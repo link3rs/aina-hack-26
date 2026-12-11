@@ -100,6 +100,73 @@ export async function pageImage(raw: string): Promise<string | null> {
   } catch { return null }
 }
 
+const toneCache = new Map<string, { tone: 'light' | 'dark'; color: string }>()
+/** Color mitjà i to de la franja superior d'una imatge. */
+export async function imageTone(raw: string): Promise<{ tone: 'light' | 'dark'; color: string } | null> {
+  const u = isPublicUrl(raw)
+  if (!u) return null
+  const hit = toneCache.get(u.toString())
+  if (hit) return hit
+  try {
+    const res = await get(u.toString(), 9000)
+    if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('image/')) return null
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.length > 12_000_000) return null
+    const { default: sharp } = await import('sharp')
+    const img = sharp(buf).resize(32, 32, { fit: 'fill' }).removeAlpha()
+    const { data } = await img.extract({ left: 0, top: 0, width: 32, height: 8 }).raw().toBuffer({ resolveWithObject: true })
+    let r = 0, g = 0, b = 0
+    for (let i = 0; i < data.length; i += 3) { r += data[i]; g += data[i + 1]; b += data[i + 2] }
+    const n = data.length / 3; r /= n; g /= n; b /= n
+    const out = { tone: (0.2126 * r + 0.7152 * g + 0.0722 * b > 150 ? 'light' : 'dark') as 'light' | 'dark', color: '#' + [r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('') }
+    if (toneCache.size > 2000) toneCache.clear()
+    toneCache.set(u.toString(), out)
+    return out
+  } catch { return null }
+}
+
+const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36'
+/** Converteix un enllaç de Google News (el que retorna la cerca per dates) en l'adreça real de l'article al mitjà. */
+export async function resolveGoogleNews(raw: string): Promise<string | null> {
+  const id = raw.match(/news\.google\.com\/(?:rss\/)?articles\/([^?/]+)/)?.[1]
+  if (!id) return null
+  try {
+    const page = await fetch(`https://news.google.com/rss/articles/${id}`, { headers: { 'user-agent': BROWSER_UA }, signal: AbortSignal.timeout(10000) })
+    if (!page.ok) return null
+    const html = await page.text()
+    const sg = html.match(/data-n-a-sg="([^"]+)"/)?.[1], ts = html.match(/data-n-a-ts="([^"]+)"/)?.[1]
+    if (!sg || !ts) return null
+    const req = [[['Fbv4je', JSON.stringify(['garturlreq', [['X', 'X', ['X', 'X'], null, null, 1, 1, 'US:en', null, 1, null, null, null, null, null, 0, 1], 'X', 'X', 1, [1, 1, 1], 1, 1, null, 0, 0, null, 0], id, Number(ts), sg]), null, 'generic']]]
+    const res = await fetch('https://news.google.com/_/DotsSplashUi/data/batchexecute', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8', 'user-agent': BROWSER_UA },
+      body: 'f.req=' + encodeURIComponent(JSON.stringify(req)), signal: AbortSignal.timeout(10000),
+    })
+    if (!res.ok) return null
+    const url = (await res.text()).match(/garturlres\\",\\"(https?:[^\\]+)\\"/)?.[1]
+    return url && isPublicUrl(url) ? url : null
+  } catch { return null }
+}
+
+/** Llegeix la pàgina d'un article: adreça final, foto principal i text. */
+export async function readArticle(raw: string): Promise<{ url: string; image: string | null; text: string; description: string } | null> {
+  const u = isPublicUrl(raw)
+  if (!u) return null
+  try {
+    const res = await fetch(u.toString(), { headers: { 'user-agent': BROWSER_UA, 'accept-language': 'ca,es;q=0.8' }, signal: AbortSignal.timeout(12000) })
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('html')) return null
+    const html = (await res.text()).slice(0, 1_500_000)
+    const meta = (names: string) => (html.match(new RegExp(`<meta[^>]+(?:property|name)=["'](?:${names})["'][^>]*content=["']([^"']+)["']`, 'i'))
+      ?? html.match(new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:${names})["']`, 'i')))?.[1]?.replace(/&amp;/g, '&') ?? null
+    const img = meta('og:image(?::secure_url)?|twitter:image(?::src)?')
+    let image: string | null = null
+    if (img) { try { const abs = new URL(img, res.url || u).toString(); if (/^https:\/\//.test(abs) && !/logo|favicon|placeholder|default[-_.]/i.test(abs)) image = abs } catch { /* adreça invàlida */ } }
+    const { document } = parseHTML(html)
+    const article = new Readability(document as unknown as Document).parse()
+    const text = (article?.textContent ?? '').replace(/\s+/g, ' ').trim()
+    return { url: res.url || u.toString(), image, text: text.slice(0, 6000), description: stripHtml(meta('og:description|description') ?? '').slice(0, 600) }
+  } catch { return null }
+}
+
 export const extractUrls = (text: string) => [...new Set(text.match(/https?:\/\/[^\s<>"')\]]+/g) ?? [])].slice(0, 3)
 
 /** Paraules clau per a una consulta de cerca a partir d'una frase. */

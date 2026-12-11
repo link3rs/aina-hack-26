@@ -33,6 +33,7 @@ function MainMenu() {
         {isAdmin && <Row icon="out" label="Panell d’administració" onClick={() => { location.href = '/admin' }} />}
       </div>
       <p className="label mt-8 text-muted">Punt i Coma / Models AINA · BSC</p>
+      <p className="label mt-2 text-muted">Fet per ©Link3rs a l’Aina Hack 2026</p>
     </div>
   )
 }

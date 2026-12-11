@@ -21,6 +21,8 @@ export function useFeed(filter: string) {
       return data as FeedEvent[]
     },
     getNextPageParam: (last, all) => (last.length === PAGE ? all.length * PAGE : undefined),
+    // El feed es manté viu: es torna a demanar cada minut i en tornar a l'app.
+    refetchInterval: 60_000, refetchOnWindowFocus: true, refetchOnReconnect: true, staleTime: 30_000,
   })
 }
 

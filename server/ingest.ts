@@ -2,7 +2,7 @@ import { XMLParser } from 'fast-xml-parser'
 import { db, env } from './db'
 import { ainaReady, chatJson, translate } from './aina'
 import { AGENCIES, CATEGORY_KEYWORDS, PLACES, SOURCES, type Place } from './catalog'
-import { pageImage } from './search'
+import { pageImage, readArticle, resolveGoogleNews } from './search'
 
 export const UA = 'Mozilla/5.0 (compatible; PuntIComaBot/0.1; +https://veu.link3rs.com)'
 const WINDOW_H = 72
@@ -183,7 +183,7 @@ function cluster(arts: Art[]): number[][] {
 }
 
 // ───────────────────────── Pipeline
-export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number }
+export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number }
 
 async function fetchFeed(url: string): Promise<Parsed[]> {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' }, signal: AbortSignal.timeout(15000) })
@@ -305,7 +305,7 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
     if (o.enrich !== false) stats.located = await locateEvents(10)
 
     // 12. Fotos: si el feed no en portava, es llegeix la imatge principal de la pàgina de l'article
-    if (o.enrich !== false) stats.images = await fillImages(12)
+    if (o.enrich !== false) { stats.hydrated = await hydrateEvents(8, 2); stats.images = await fillImages(12); stats.refined = await refineLocations(6) }
 
     await c.from('ingestion_jobs').update({ status: 'ok', stats, finished_at: new Date().toISOString() }).eq('id', job?.id)
     return stats
@@ -324,6 +324,45 @@ export async function notifySavers(eventId: string, pref: string, title: string,
 const CATS = Object.keys(CATEGORY_KEYWORDS)
 
 /** Genera titular neutral i resum multi-font amb ALIA. */
+/** Llegeix les pàgines originals dels articles d'una notícia (fins a `perEvent`): adreça real, foto i text.
+ *  Dona foto a les notícies que no en tenen i text complet per al resum, la ubicació i Tallafocs. */
+export async function hydrateEvents(limit: number, concurrency = 2, perEvent = 3): Promise<number> {
+  const c = await db()
+  const pick = async (noImage: boolean) => {
+    let q = c.from('events').select('id,image_url,event_articles!inner(articles!inner(id))').eq('status', 'published')
+      .is('event_articles.articles.hydrated_at', null).order('last_updated_at', { ascending: false }).limit(limit)
+    q = noImage ? q.is('image_url', null) : q.not('image_url', 'is', null)
+    return ((await q).data ?? []) as { id: string; image_url: string | null }[]
+  }
+  const events = await pick(true)
+  if (events.length < limit) events.push(...(await pick(false)).slice(0, limit - events.length))
+  let done = 0
+  await pool(events, concurrency, async (ev) => {
+    const { data: links } = await c.from('event_articles').select('articles(id,url,language,description,content,image_url,hydrated_at,source_id,sources(name))').eq('event_id', ev.id)
+    const arts = (links ?? []).map((l) => l.articles as unknown as { id: string; url: string; language: string; description: string | null; content: string | null; image_url: string | null; hydrated_at: string | null; source_id: string; sources: { name: string } | null })
+      .filter((a) => a && !a.hydrated_at)
+    // Un article per mitjà, en català primer: així la foto i el text vénen de fonts diferents.
+    const seen = new Set<string>()
+    const todo = arts.sort((a, b) => Number(b.language === 'ca') - Number(a.language === 'ca')).filter((a) => !seen.has(a.source_id) && seen.add(a.source_id)).slice(0, perEvent)
+    let image = ev.image_url, credit: string | null = null
+    for (const a of todo) {
+      const now = new Date().toISOString()
+      const real = a.url.includes('news.google.com') ? await resolveGoogleNews(a.url) : a.url
+      const page = real ? await readArticle(real) : null
+      if (!page) { await c.from('articles').update({ hydrated_at: now }).eq('id', a.id); await new Promise((r) => setTimeout(r, 400)); continue }
+      const patch = { hydrated_at: now, image_url: a.image_url ?? page.image, content: a.content?.trim() ? a.content : page.text, description: a.description?.trim() ? a.description : page.description || page.text.slice(0, 300) }
+      // L'adreça real pot existir ja (mateix article arribat pel feed del mitjà): en aquest cas es conserva l'enllaç antic.
+      const { error } = await c.from('articles').update({ ...patch, url: real! }).eq('id', a.id)
+      if (error) await c.from('articles').update(patch).eq('id', a.id)
+      if (!image && page.image) { image = page.image; credit = a.sources?.name ?? null }
+      await new Promise((r) => setTimeout(r, 400))
+    }
+    if (image && !ev.image_url) await c.from('events').update({ image_url: image, image_credit: credit }).eq('id', ev.id).is('image_url', null)
+    if (todo.length) done++
+  })
+  return done
+}
+
 /** Notícies publicades sense foto: es prova la imatge principal dels seus articles (enllaços directes al mitjà). */
 export async function fillImages(limit: number, concurrency = PIPELINE_CONCURRENCY): Promise<number> {
   const c = await db()
@@ -417,6 +456,40 @@ const km = (a: Geo, b: Geo) => {
   return 12742 * Math.asin(Math.sqrt(h))
 }
 const AMBITS = ['exacta', 'municipi', 'comarca', 'regio', 'pais'] as const
+
+/** Segona cerca per a les notícies que han quedat situades només al municipi: ALIA rellegeix el text complet
+ *  dels articles i tria el lloc concret (o la seu de l'organisme protagonista). Nominatim en dona les coordenades. */
+export async function refineLocations(limit: number, concurrency = PIPELINE_CONCURRENCY): Promise<number> {
+  if (!ainaReady()) return 0
+  const c = await db()
+  const { data: events } = await c.from('events').select('id,title,summary,locations!inner(name,precision,country,geom)')
+    .eq('status', 'published').is('location_refined_at', null).eq('locations.precision', 'municipi').order('last_updated_at', { ascending: false }).limit(limit)
+  let done = 0
+  await pool(events ?? [], concurrency, async (ev) => {
+    try {
+      const municipi = (ev.locations as unknown as { name: string }).name
+      const { data: links } = await c.from('event_articles').select('articles(title,description,content)').eq('event_id', ev.id)
+      const arts = (links ?? []).map((l) => l.articles as unknown as { title: string; description: string | null; content: string | null })
+        .sort((a, b) => (b.content?.length ?? 0) - (a.content?.length ?? 0)).slice(0, 4)
+      const corpus = arts.map((a, i) => `[${i + 1}] ${a.title}. ${(a.content || a.description || '').slice(0, 1400)}`).join('\n')
+      const out = await chatJson<{ lloc?: string | null; tipus?: string }>([
+        { role: 'system', content: 'Ets un documentalista que geolocalitza notícies amb precisió. Tries llocs reals i coneguts; no inventes adreces ni números de carrer.' },
+        { role: 'user', content: `Notícia: ${ev.title}\n${ev.summary ?? ''}\n\nFonts:\n${corpus}\n\nAquesta notícia passa a ${municipi}. Indica el punt concret de ${municipi} on passa o que hi està més directament lligat, per aquest ordre de preferència:\n1. El lloc que diuen les fonts (edifici, equipament, recinte, carrer, plaça, barri).\n2. Si no en diuen cap, la seu de la institució, empresa o entitat protagonista (per exemple: Parlament de Catalunya, Palau de la Generalitat, Ajuntament, Ciutat de la Justícia, un hospital, una universitat, un estadi, un teatre).\nRetorna NOMÉS un JSON: {"lloc": "nom oficial del lloc, sense el municipi, o null si no n'hi ha cap de raonable", "tipus": "esmentat|seu"}` },
+      ], { model: env.models.alia, maxTokens: 120 })
+      const lloc = out?.lloc?.trim()
+      const patch: Record<string, unknown> = { location_refined_at: new Date().toISOString() }
+      if (lloc && lloc.localeCompare(municipi, 'ca', { sensitivity: 'base' }) !== 0 && lloc.length < 90) {
+        const [base, exact] = [await geocode(municipi), await geocode(`${lloc}, ${municipi}`)]
+        if (base && exact && km(exact, base) < 25 && km(exact, base) > 0.05) {
+          const { data: loc } = await c.from('locations').upsert({ name: `${lloc}, ${municipi}`.slice(0, 140), country: exact.country, precision: 'exacta', region: municipi, geom: `SRID=4326;POINT(${exact.lng} ${exact.lat})` }, { onConflict: 'name,country' }).select('id').single()
+          if (loc?.id) { patch.location_id = loc.id; done++ }
+        }
+      }
+      await c.from('events').update(patch).eq('id', ev.id)
+    } catch (e) { console.error('[refine]', (e as Error).message) }
+  })
+  return done
+}
 
 /** ALIA decideix on passa cada notícia (lloc concret si les fonts el diuen). Mai s'inventen coordenades:
  *  si el lloc no es pot geocodificar, es baixa al municipi; si tampoc, la notícia queda sense ubicació. */
