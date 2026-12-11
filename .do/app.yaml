@@ -1,6 +1,4 @@
 # DigitalOcean App Platform — Veu del Poble
-# Abans de crear l'app: substitueix <OWNER>/<REPO> pel repositori de GitHub i
-# omple els dos secrets (BACKEND_PASSWORD i AINA_API_KEY) al panell de DigitalOcean.
 name: veu-del-poble
 region: fra
 domains:
@@ -37,7 +35,7 @@ services:
   - name: web
     environment_slug: node-js
     github:
-      repo: <OWNER>/<REPO>
+      repo: bxrdxs/veu-del-poble
       branch: main
       deploy_on_push: true
     build_command: npm run build
@@ -55,7 +53,7 @@ workers:
   - name: worker
     environment_slug: node-js
     github:
-      repo: <OWNER>/<REPO>
+      repo: bxrdxs/veu-del-poble
       branch: main
       deploy_on_push: true
     build_command: npm run build
