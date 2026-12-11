@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
 import { useQuery } from '@tanstack/react-query'
 import { cx, haptic, queryClient, supabase } from './lib/core'
+import { Boundary } from './components/Boundary'
 import { applyTheme, useStore, type Section } from './lib/store'
 import { Icon, IconButton, Loader, Toasts, soft, spring } from './components/ui'
 import ContextMenu from './components/ContextMenu'
@@ -151,15 +152,13 @@ export default function App() {
 
         <main className="relative flex-1 overflow-hidden">
           {NAV.map(([s], i) => visited.has(s) && (
-            <motion.section key={s} aria-hidden={section !== s} className="absolute inset-0"
-              initial={false}
-              animate={section === s ? { opacity: 1, x: 0, visibility: 'visible' } : { opacity: 0, x: (i < index ? -1 : 1) * 28, transitionEnd: { visibility: 'hidden' } }}
-              transition={{ ...soft, opacity: { duration: 0.16 } }} custom={dir}
-              style={{ pointerEvents: section === s ? 'auto' : 'none' }}>
-              <Suspense fallback={<div className="grid h-full place-items-center"><Loader /></div>}>
-                {s === 'noticies' ? <Feed /> : s === 'mapa' ? <MapView /> : <Agent />}
-              </Suspense>
-            </motion.section>
+            <section key={s} aria-hidden={section !== s} className={cx('tab-pane absolute inset-0', section === s ? 'is-active' : i < index ? 'is-before' : 'is-after')}>
+              <Boundary name={s} compact>
+                <Suspense fallback={<div className="grid h-full place-items-center"><Loader /></div>}>
+                  {s === 'noticies' ? <Feed /> : s === 'mapa' ? <MapView /> : <Agent />}
+                </Suspense>
+              </Boundary>
+            </section>
           ))}
         </main>
 

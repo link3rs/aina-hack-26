@@ -225,6 +225,13 @@ app.get('/api/admin/status', async (c) => {
   return c.json({ aina: ainaReady(), configured: env.models, available: await listModels(), uptime_s: Math.round(process.uptime()) })
 })
 
+// Errors del navegador (missatge, traça i agent d'usuari): només es registren al log del servidor.
+app.post('/api/client-error', async (c) => {
+  const raw = (await c.req.text()).slice(0, 4000)
+  try { const e = JSON.parse(raw) as Record<string, unknown>; console.error('[client-error]', JSON.stringify({ where: e.where, message: e.message, standalone: e.standalone, ua: e.ua, stack: String(e.stack ?? '').slice(0, 800) })) } catch { /* cos invàlid */ }
+  return c.body(null, 204)
+})
+
 app.all('/api/*', (c) => c.json({ error: 'No trobat' }, 404))
 
 // ───────────────────────── Web app

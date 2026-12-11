@@ -6,6 +6,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import { AnimatePresence, motion } from 'motion/react'
 import { ago, catName, CATEGORIES, cx, haptic, PRECISION, reducedMotion, supabase, type FeedEvent } from '../lib/core'
 import { useStore } from '../lib/store'
+import { reportError } from '../components/Boundary'
 import { Icon, IconButton, Status, soft, spring } from '../components/ui'
 
 const STYLE = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' }
@@ -80,8 +81,10 @@ export default function MapView() {
   }
 
   useEffect(() => {
-    const map = new MlMap({ container: el.current!, style: STYLE[isDark() ? 'dark' : 'light'], center: HOME.center, zoom: HOME.zoom, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxZoom: 15 })
+    const map = new MlMap({ container: el.current!, style: STYLE[isDark() ? 'dark' : 'light'], center: HOME.center, zoom: HOME.zoom, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false, maxZoom: 15, pixelRatio: Math.min(devicePixelRatio || 1, 2), fadeDuration: 0 })
     mapRef.current = map
+    map.on('error', (e) => reportError('mapa', e.error ?? e))
+    map.getCanvas().addEventListener('webglcontextlost', () => reportError('mapa', new Error('webglcontextlost')))
     map.touchZoomRotate.disableRotation()
     let t = 0
     map.on('style.load', () => { install(map); render(eventsRef.current); void load() })

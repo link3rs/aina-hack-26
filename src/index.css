@@ -75,6 +75,11 @@
 @keyframes blink { 50% { opacity: 0.2; } }
 .cursor::after { content: "▍"; color: var(--accent); animation: blink 1s steps(1) infinite; margin-left: 1px; }
 
+/* Canvi de secció: només CSS, sense estat d'animació que pugui quedar a mitges. */
+.tab-pane { opacity: 0; visibility: hidden; pointer-events: none; transform: translateX(28px); transition: opacity .16s ease, transform .22s ease, visibility 0s linear .22s; }
+.tab-pane.is-before { transform: translateX(-28px); }
+.tab-pane.is-active { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition: opacity .16s ease, transform .22s ease, visibility 0s; }
+@media (prefers-reduced-motion: reduce) { .tab-pane { transition: none; transform: none; } }
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 /* Barra inferior: se solapa en part amb la zona de l'indicador d'inici, com les barres natives d'iOS. */
