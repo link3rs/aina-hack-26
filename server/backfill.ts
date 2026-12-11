@@ -4,7 +4,7 @@
 import { XMLParser } from 'fast-xml-parser'
 import { db } from './db'
 import { ainaReady } from './aina'
-import { decodeEntities, detectLanguage, enrichEvents, locateEvents, norm, pool, runIngestion, UA } from './ingest'
+import { decodeEntities, detectLanguage, enrichEvents, fillImages, hydrateEvents, locateEvents, markPositives, norm, pool, refineLocations, runIngestion, UA } from './ingest'
 import { enqueuePending, verifyCycle } from './queue'
 
 const arg = (name: string, def: number) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? Number(process.argv[i + 1]) : def }
@@ -94,6 +94,16 @@ if (!flag('no-discover')) { const t = Date.now(); await discover(); console.log(
   const t2 = Date.now()
   for (let i = 0; i < 60; i++) { const n = await locateEvents(CONCURRENCY * 4, CONCURRENCY); located += n; if (!n) break }
   console.log(`[backfill] ${located} ubicacions en ${secs(t2)}`)
+}
+
+// Text i foto de la pàgina original, ubicació exacta i categoria Positives.
+{
+  const t = Date.now(); let hydrated = 0, images = 0, refined = 0, positives = 0
+  for (let i = 0; i < 60; i++) { const n = await hydrateEvents(24, 3); hydrated += n; if (!n) break }
+  for (let i = 0; i < 20; i++) { const n = await fillImages(40); images += n; if (!n) break }
+  for (let i = 0; i < 40; i++) { const n = await refineLocations(CONCURRENCY * 4, CONCURRENCY); refined += n; if (!n) break }
+  for (let i = 0; i < 40; i++) { const before = positives; positives += await markPositives(40); if (i > 2 && positives === before) break }
+  console.log(`[backfill] ${hydrated} articles llegits · ${images} fotos · ${refined} ubicacions exactes · ${positives} positives en ${secs(t)}`)
 }
 
 // Verificacions Tallafocs en paral·lel.

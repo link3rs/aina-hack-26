@@ -36,7 +36,9 @@ function spread(list: FeedEvent[]): Placed[] {
     if (e.location_precision === 'exacta') { if (!i) out.push({ e, lng: e.lng!, lat: e.lat!, n: total.get(key)! }); continue }
     if (!i) { out.push({ e, lng: e.lng!, lat: e.lat!, n: 1 }); continue }
     const wide = e.location_precision === 'pais' || e.location_precision === 'regio' ? 6 : e.location_precision === 'comarca' ? 2.5 : 1
-    const r = 0.011 * wide * Math.sqrt(i), a = i * 2.39996
+    // Dins d'un municipi el repartiment es queda a menys d'un quilòmetre del centre: més enllà, en ciutats de costa,
+    // els punts acabaven dibuixats al mar. Les ubicacions de regió o país sí que es reparteixen àmpliament.
+    const r = wide === 1 ? Math.min(0.0028 * Math.sqrt(i), 0.008) : 0.011 * wide * Math.sqrt(i), a = i * 2.39996
     out.push({ e, lng: e.lng! + (r * Math.cos(a)) / Math.cos((e.lat! * Math.PI) / 180), lat: e.lat! + r * Math.sin(a), n: 1 })
   }
   return out
