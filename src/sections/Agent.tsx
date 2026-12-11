@@ -22,6 +22,7 @@ const STARTERS: Starter[] = [
   { icon: 'mic', label: 'Digues-ho en veu alta', hint: 'Et transcric en català', run: 'voice' },
   { icon: 'link', label: 'Enganxa un enllaç', hint: 'Llegeixo la pàgina', run: 'link' },
 ]
+const PHOTO_NOTICE = 'Les fotos s’envien a Google (Gemini) perquè les descrigui. Punt i Coma no les desa.'
 const TITLES: [string, string][] = [['Què has sentit', '?'], ['Amb què et puc ajudar', '?'], ['Contrasta qualsevol informació', '.']]
 const VERDICT_TEXT: Record<string, { title: string; body: string; alert: boolean }> = {
   'Cap font en parla': { title: 'Cap font ho publica', body: 'No he trobat cap mitjà ni cap font oficial que ho digui. Té l’aparença d’un rumor o d’una notícia falsa.', alert: true },
@@ -357,8 +358,9 @@ export default function Agent() {
                 <motion.div initial={{ opacity: 0, y: 10, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98 }} transition={spring} style={{ transformOrigin: 'bottom left' }}
                   className="absolute bottom-full left-0 z-10 mb-2 w-64 border border-fg bg-bg">
                   {([['camera', 'Fes una foto', () => cameraInput.current?.click()], ['image', 'Tria de la galeria', () => photoInput.current?.click()], ['doc', 'Adjunta un document', () => fileInput.current?.click()]] as [string, string, () => void][]).map(([icon, label, run]) => (
-                    <button key={label} type="button" onClick={() => { haptic(); run() }} className="flex h-12 w-full items-center gap-3 border-b border-line px-3.5 text-left text-[15px] last:border-0"><Icon name={icon} size={19} />{label}</button>
+                    <button key={label} type="button" onClick={() => { haptic(); run() }} className="flex h-12 w-full items-center gap-3 border-b border-line px-3.5 text-left text-[15px]"><Icon name={icon} size={19} />{label}</button>
                   ))}
+                  <p className="px-3.5 py-2.5 text-[12px] leading-snug text-muted">{PHOTO_NOTICE}</p>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -378,6 +380,7 @@ export default function Agent() {
                       ))}
                       {uploading && <Loader label="Llegint" />}
                     </div>
+                    {attachments.some((a) => a.preview) && <p className="px-3.5 pt-2 text-[12px] leading-snug text-muted">{PHOTO_NOTICE}</p>}
                   </motion.div>
                 )}
               </AnimatePresence>

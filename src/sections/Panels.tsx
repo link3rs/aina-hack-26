@@ -313,6 +313,7 @@ function Perfil() {
       <Button variant="line" className="w-full" onClick={() => set({ report: { kind: 'app', label: 'Problema amb l’aplicació' } })}><Icon name="flag" size={17} />Informa d’un error</Button>
       <H>Privacitat</H>
       <p className="text-[14px] leading-snug text-muted">El teu arxiu, preferències, converses, documents i informes només són accessibles des del teu compte. Les valoracions mai alteren les conclusions de les verificacions.</p>
+      <p className="mt-3 text-[14px] leading-snug text-muted">Les fotos que envies a l’Agent es passen a Google (Gemini) perquè les descrigui; Punt i Coma no les desa. El text, la veu i la resta d’anàlisis es fan amb els models AINA del BSC.</p>
       {isAdmin && <a href="/admin" className="mt-6 flex h-12 items-center justify-between border border-fg px-4 text-[15px] font-bold">Panell d’administració<Icon name="out" size={17} /></a>}
       {user && (
         <div className="mt-9 flex flex-col gap-3">
