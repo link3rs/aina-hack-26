@@ -83,7 +83,13 @@
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 /* Barra inferior: se solapa en part amb la zona de l'indicador d'inici, com les barres natives d'iOS. */
-.pb-nav { padding-bottom: max(calc(env(safe-area-inset-bottom) - 16px), 0px); }
+.pb-nav { padding-bottom: max(calc(env(safe-area-inset-bottom) - 20px), 0px); }
+/* App instal·lada a l'iPhone: amb la barra d'estat translúcida, iOS calcula el 100% més curt que la pantalla
+   i la barra inferior quedava flotant. 100vh sí que és la pantalla sencera en aquest mode. */
+@media (display-mode: standalone) {
+  html, body { height: 100vh; }
+  #root { inset: 0 0 auto 0; height: 100vh; }
+}
 
 /* MapLibre: integra els controls amb la identitat */
 .maplibregl-ctrl-attrib { background: transparent !important; font-size: 9px; color: var(--muted); }
