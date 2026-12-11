@@ -48,7 +48,7 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
   return (
     <motion.div className="fixed inset-0 z-40 bg-bg" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.18 } }} transition={{ duration: 0.22 }}>
       <div ref={scroller} className="scroll h-full">
-        <div className="pt-safe sticky top-0 z-10 flex items-center justify-between bg-bg/95 px-2">
+        <div className="pt-safe sticky top-0 z-10 flex items-center justify-between bg-bg px-2">
           <IconButton icon="back" label="Torna" onClick={close} className="h-12 w-12" />
           <div className="flex">
             <IconButton icon={playing ? 'stop' : 'listen'} label={playing ? 'Atura' : 'Escolta la notícia'} active={playing} fill={false}
@@ -65,7 +65,7 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
             {event.image_url && (
               <figure className="md:px-0">
                 <div className="aspect-[4/3] overflow-hidden bg-surface md:aspect-[16/9]">
-                  <motion.img layoutId={`img-${id}`} src={event.image_url} alt="" className="h-full w-full object-cover" transition={soft} />
+                  <img src={event.image_url} alt="" className="h-full w-full object-cover" />
                 </div>
                 {event.image_credit && <figcaption className="label px-5 pt-2 text-muted md:px-0">Imatge: {event.image_credit}</figcaption>}
               </figure>
@@ -149,13 +149,13 @@ export default function EventDetail({ id, focus, preview }: { id: string; focus?
               </Reveal>
             )}
 
-            <div className="mt-12 flex items-center justify-between border-t border-fg px-5 pt-4 md:px-0">
+            <div className="mt-12 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-fg px-5 pt-4 md:px-0">
               <div className="flex items-center gap-1">
-                <span className="label mr-2 text-muted">T’ha estat útil?</span>
+                <span className="label mr-2 whitespace-nowrap text-muted">T’ha estat útil?</span>
                 <IconButton icon="thumbUp" label="M’ha estat útil" active={value(id) === 1} fill={false} onClick={() => react(id, 1)} />
                 <IconButton icon="thumbDown" label="No m’ha estat útil" active={value(id) === -1} fill={false} onClick={() => react(id, -1)} />
               </div>
-              <button className="label inline-flex items-center gap-1.5 underline underline-offset-4" onClick={() => useStore.getState().needAuth() && set({ report: { kind: 'event', id, version: event.tallafocs_version, label: event.title } })}>
+              <button className="label inline-flex items-center gap-1.5 whitespace-nowrap py-2 underline underline-offset-4" onClick={() => useStore.getState().needAuth() && set({ report: { kind: 'event', id, version: event.tallafocs_version, label: event.title } })}>
                 <Icon name="flag" size={13} />Informa d’un error
               </button>
             </div>

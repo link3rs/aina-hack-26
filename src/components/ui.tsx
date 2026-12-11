@@ -148,7 +148,7 @@ export function Toasts() {
     <div className="pointer-events-none fixed inset-x-0 z-[90] flex flex-col items-center gap-2" style={{ bottom: 'calc(env(safe-area-inset-bottom) + 84px)' }} aria-live="polite">
       <AnimatePresence>
         {toasts.map((t) => (
-          <motion.div key={t.id} layout initial={{ opacity: 0, y: 16, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8 }} transition={spring}
+          <motion.div key={t.id} initial={{ opacity: 0, y: 16, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8 }} transition={spring}
             className="bg-fg px-4 py-2.5 text-[13px] font-bold text-bg">{t.text}</motion.div>
         ))}
       </AnimatePresence>

@@ -1,9 +1,24 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useMotionValue, useTransform, animate } from 'motion/react'
 import { ago, catName, CATEGORIES, cx, haptic, today, type FeedEvent } from '../lib/core'
 import { isSaved, useBookmarks, useFeed, useHidden, useToggleBookmark } from '../lib/data'
 import { useStore } from '../lib/store'
 import { Icon, IconButton, Loader, Reveal, Skeleton, Status, soft, spring } from '../components/ui'
+
+const SUBTITLES: Record<string, string> = {
+  tot: 'Només notícies publicades per tres fonts independents o més.',
+  'per-a-tu': 'L’actualitat dels temes que has triat.',
+  politica: 'Govern, Parlament, partits i institucions.',
+  societat: 'Educació, habitatge, drets i vida quotidiana.',
+  economia: 'Empreses, treball, preus i comptes públics.',
+  internacional: 'El que passa al món, contrastat.',
+  cultura: 'Llengua, llibres, música, cinema i escena.',
+  esports: 'Competicions, clubs i protagonistes.',
+  ciencia: 'Recerca, tecnologia i innovació.',
+  'medi-ambient': 'Clima, energia, territori i biodiversitat.',
+  salut: 'Sistema sanitari, recerca mèdica i benestar.',
+  successos: 'Seguretat, emergències i tribunals.',
+}
 
 /** Pulsació prolongada que no interfereix amb l'scroll: es cancel·la en moure el dit. */
 function usePress(onTap: () => void, onLong: (rect: DOMRect) => void) {
@@ -63,9 +78,9 @@ function Picture({ event, className, eager }: { event: FeedEvent; className?: st
   if (!event.image_url || state === 'error') return null
   return (
     <div className={cx('relative overflow-hidden bg-surface', className)}>
-      <motion.img layoutId={`img-${event.id}`} src={event.image_url} alt="" loading={eager ? 'eager' : 'lazy'} decoding="async" draggable={false}
+      <img src={event.image_url} alt="" loading={eager ? 'eager' : 'lazy'} fetchPriority={eager ? 'high' : 'auto'} decoding="async" draggable={false}
         onLoad={() => setState('ok')} onError={() => setState('error')}
-        className={cx('h-full w-full object-cover transition-opacity duration-500', state === 'ok' ? 'opacity-100' : 'opacity-0')} />
+        className={cx('h-full w-full object-cover transition-opacity duration-300', state === 'ok' ? 'opacity-100' : 'opacity-0')} />
     </div>
   )
 }
@@ -80,8 +95,9 @@ const Card = memo(function Card({ event, index, saved }: { event: FeedEvent; ind
   const ref = useRef<HTMLElement>(null)
   const variant = index === 0 ? 'hero' : index % 5 === 3 ? 'wide' : 'compact'
 
+  const Wrap = index < 3 ? Fragment : Reveal
   return (
-    <Reveal>
+    <Wrap>
       <motion.article ref={ref} tabIndex={0} role="link" aria-label={event.title} {...handlers}
         animate={{ scale: pressed ? 0.975 : 1, opacity: active ? 0 : 1 }} transition={spring}
         className="no-select relative cursor-pointer border-b border-line px-5 py-6 outline-offset-[-2px] md:px-0">
@@ -103,7 +119,7 @@ const Card = memo(function Card({ event, index, saved }: { event: FeedEvent; ind
           </div>
         </div>
       </motion.article>
-    </Reveal>
+    </Wrap>
   )
 })
 
@@ -167,7 +183,7 @@ export default function Feed() {
             <button key={slug} onClick={() => { haptic(); setFilter(slug); scroller.current?.scrollTo({ top: 0 }) }} aria-current={filter === slug}
               className={cx('relative h-12 shrink-0 whitespace-nowrap text-[14px] font-bold tracking-tight', filter === slug ? 'text-fg' : 'text-muted')}>
               {name}
-              {filter === slug && <motion.span layoutId="feed-tab" className="absolute inset-x-0 bottom-0 h-[2px] bg-accent" transition={spring} />}
+              {filter === slug && <span className="absolute inset-x-0 bottom-0 h-[2px] bg-accent" />}
             </button>
           ))}
         </nav>
@@ -180,6 +196,7 @@ export default function Feed() {
               {heading}<span className="text-accent">.</span>
             </motion.h1>
           </AnimatePresence>
+          <p className="mt-3 max-w-[40ch] text-[14px] leading-snug text-muted">{SUBTITLES[filter] ?? SUBTITLES.tot}</p>
         </header>
 
         {feed.isPending && <><CardSkeleton hero /><CardSkeleton /><CardSkeleton /></>}

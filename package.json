@@ -10,7 +10,7 @@
     "dev": "concurrently -k -n web,api \"vite\" \"tsx watch --env-file-if-exists=.env server/index.ts\"",
     "dev:worker": "tsx --env-file-if-exists=.env server/worker.ts",
     "ingest": "tsx --env-file-if-exists=.env server/worker.ts --once",
-    "backfill": "tsx --env-file-if-exists=.env server/backfill.ts",
+    "backfill": "AINA_RPM=${AINA_RPM:-40} tsx --env-file-if-exists=.env server/backfill.ts",
     "build": "tsc --noEmit && vite build && esbuild server/index.ts server/worker.ts --bundle --platform=node --format=esm --target=node22 --outdir=dist-server --packages=external",
     "start": "node dist-server/index.js",
     "start:worker": "node dist-server/worker.js",

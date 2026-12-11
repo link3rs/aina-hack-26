@@ -19,7 +19,24 @@ async function metric(model: string, endpoint: string, started: number, status: 
 const MAX_PARALLEL = Number(process.env.AINA_CONCURRENCY ?? 8)
 let active = 0
 const waiting: (() => void)[] = []
-async function acquire() { if (active >= MAX_PARALLEL) await new Promise<void>((r) => waiting.push(r)); else active++ }
+// La clau del hackathon té un límit de 60 peticions per minut, compartit per tots els processos (web, worker i càrrega).
+// Cada procés es queda per sota (AINA_RPM) perquè l'Agent dels usuaris no es quedi sense quota.
+const RPM = Number(process.env.AINA_RPM ?? 24)
+const sent: number[] = []
+let pacing: Promise<void> = Promise.resolve()
+function pace(): Promise<void> {
+  const turn = pacing.then(async () => {
+    for (;;) {
+      const now = Date.now()
+      while (sent.length && now - sent[0] > 60_000) sent.shift()
+      if (sent.length < RPM) { sent.push(now); return }
+      await new Promise((r) => setTimeout(r, 60_000 - (now - sent[0]) + 50))
+    }
+  })
+  pacing = turn
+  return turn
+}
+async function acquire() { await pace(); if (active >= MAX_PARALLEL) await new Promise<void>((r) => waiting.push(r)); else active++ }
 function release() { const next = waiting.shift(); if (next) next(); else active-- }
 
 async function post(path: string, body: unknown, signal?: AbortSignal) {
@@ -32,9 +49,10 @@ async function post(path: string, body: unknown, signal?: AbortSignal) {
         body: JSON.stringify(body),
         signal,
       })
-      if (![429, 502, 503].includes(res.status) || attempt >= 4) return res
+      if (![429, 502, 503].includes(res.status) || attempt >= 5) return res
       await res.arrayBuffer().catch(() => null)
-      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1) + Math.random() * 500))
+      // 429: la quota es renova cada minut; s'espera prou perquè el reintent tingui sentit.
+      await new Promise((r) => setTimeout(r, (res.status === 429 ? 12_000 : 1500) * (attempt + 1) + Math.random() * 1000))
     }
   } finally { release() }
 }

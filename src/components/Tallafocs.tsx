@@ -36,7 +36,7 @@ export function ResearchLive({ live, running }: { live: Live; running: boolean }
         <ol className="space-y-2.5">
           <AnimatePresence initial={false}>
             {steps.map((s) => (
-              <motion.li key={s.id} layout initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={soft} className="flex items-center gap-3 text-[14px]">
+              <motion.li key={s.id} initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={soft} className="flex items-center gap-3 text-[14px]">
                 <span className={cx('grid h-4 w-4 shrink-0 place-items-center', s.status === 'done' ? 'bg-fg text-bg' : 'border border-accent')}>
                   {s.status === 'done' ? <Icon name="check" size={11} /> : <span className="h-1.5 w-1.5 animate-pulse bg-accent" />}
                 </span>
@@ -51,7 +51,7 @@ export function ResearchLive({ live, running }: { live: Live; running: boolean }
           <div className="mt-4 flex flex-wrap gap-1.5">
             <AnimatePresence initial={false}>
               {live.sources.slice(-14).map((s) => (
-                <motion.span key={s.n} layout initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} transition={spring} className="label inline-flex items-center gap-1.5 border border-line py-1 pl-1 pr-1.5 text-muted"><SourceLogo url={s.url} name={s.source} size={14} />{s.source}</motion.span>
+                <motion.span key={s.n} initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} transition={spring} className="label inline-flex items-center gap-1.5 border border-line py-1 pl-1 pr-1.5 text-muted"><SourceLogo url={s.url} name={s.source} size={14} />{s.source}</motion.span>
               ))}
             </AnimatePresence>
           </div>
@@ -83,7 +83,7 @@ export function EspurnaCard({ espurna, onReport, index = 0 }: { espurna: { id?: 
   const [open, setOpen] = useState(false)
   const falsa = espurna.nature === 'fals'
   return (
-    <motion.div layout initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ ...soft, delay: index * 0.06 }} className={cx('border border-l-[3px] border-l-accent', falsa ? 'border-accent' : 'border-line')}>
+    <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ ...soft, delay: index * 0.06 }} className={cx('border border-l-[3px] border-l-accent', falsa ? 'border-accent' : 'border-line')}>
       <button className="flex w-full items-start gap-3 p-4 text-left" aria-expanded={open} onClick={() => { haptic(); setOpen(!open) }}>
         <motion.span animate={{ rotate: open ? 45 : 0 }} transition={spring} className="mt-0.5 text-accent"><Icon name="spark" size={18} /></motion.span>
         <span className="min-w-0 flex-1">
@@ -113,7 +113,7 @@ export function ClaimRow({ claim }: { claim: { text: string; verdict?: string; e
   const [open, setOpen] = useState(false)
   const v = claim.verdict
   return (
-    <motion.div layout className="border-b border-line">
+    <motion.div className="border-b border-line">
       <button className="flex w-full items-start gap-3 py-3.5 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="mt-[7px] h-2 w-2 shrink-0" style={{ background: v === 'confirmada' ? 'var(--fg)' : v === 'refutada' ? 'var(--accent)' : 'var(--line)' }} />
         <span className="min-w-0 flex-1 text-[15px] leading-snug">{claim.text}</span>

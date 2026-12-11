@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useQuery } from '@tanstack/react-query'
 import { cx, haptic, queryClient, supabase } from './lib/core'
 import { Boundary } from './components/Boundary'
@@ -118,7 +118,7 @@ export default function App() {
       {NAV.map(([s, label, icon]) => (
         <button key={s} onClick={() => { haptic(); go(s) }} aria-current={section === s ? 'page' : undefined}
           className={cx('relative flex h-full flex-1 flex-col items-center justify-center gap-1 md:flex-none md:flex-row md:gap-2 md:px-4', section === s ? 'text-fg' : 'text-muted')}>
-          {section === s && <motion.span layoutId={id} className="absolute inset-x-6 top-0 h-[2px] bg-accent md:inset-x-4 md:bottom-0 md:top-auto" transition={spring} />}
+          {section === s && <span className="absolute inset-x-6 top-0 h-[2px] bg-accent md:inset-x-4 md:bottom-0 md:top-auto" />}
           <motion.span animate={{ y: section === s ? -1 : 0, scale: section === s ? 1.06 : 1 }} transition={spring}><Icon name={icon} size={21} /></motion.span>
           <span className="text-[11px] font-bold tracking-tight md:text-[14px]">{label}</span>
         </button>
@@ -133,7 +133,7 @@ export default function App() {
   )
 
   return (
-    <LayoutGroup>
+    <>
       <div className="flex h-full flex-col">
         <header className="pt-safe z-20 shrink-0 bg-bg">
           <div className="mx-auto flex h-[52px] max-w-6xl items-center justify-between pl-5 pr-2.5">
@@ -171,6 +171,6 @@ export default function App() {
       <ReportSheet />
       <Toasts />
       <AnimatePresence>{!onboarded && <Onboarding />}</AnimatePresence>
-    </LayoutGroup>
+    </>
   )
 }
