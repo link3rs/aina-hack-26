@@ -35,7 +35,7 @@ services:
   - name: web
     environment_slug: node-js
     github:
-      repo: bxrdxs/veu-del-poble
+      repo: link3rs/aina-hack-26
       branch: main
       deploy_on_push: true
     build_command: npm run build
@@ -53,7 +53,7 @@ workers:
   - name: worker
     environment_slug: node-js
     github:
-      repo: bxrdxs/veu-del-poble
+      repo: link3rs/aina-hack-26
       branch: main
       deploy_on_push: true
     build_command: npm run build
