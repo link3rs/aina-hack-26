@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Map as MlMap, Marker, setWorkerUrl, type GeoJSONSource, type MapLayerMouseEvent, type MapMouseEvent } from 'maplibre-gl'
+import { Map as MlMap, setWorkerUrl, type GeoJSONSource, type MapLayerMouseEvent, type MapMouseEvent } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 // El worker de MapLibre s'empaqueta amb Vite: la resolució relativa pròpia no sobreviu al bundling.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
@@ -42,30 +42,37 @@ function spread(list: FeedEvent[]): Placed[] {
   return out
 }
 
+const ME_BLUE = '#1a73ff'
+let meAt: [number, number] | null = null
+const meData = () => ({ type: 'FeatureCollection' as const, features: meAt ? [{ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: meAt }, properties: {} }] : [] })
+
 function install(map: MlMap) {
   if (map.getSource('events')) return
   const ink = INK[isDark() ? 'dark' : 'light']
   map.addSource('events', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterRadius: 14, clusterMinPoints: 12, clusterMaxZoom: 17, clusterProperties: { total: ['+', ['get', 'n']] } })
+  // La teva ubicació: rodona blava, per sota de les notícies perquè no en tapi cap
+  map.addSource('me', { type: 'geojson', data: meData() })
+  map.addLayer({ id: 'me-halo', type: 'circle', source: 'me', paint: { 'circle-radius': 20, 'circle-color': ME_BLUE, 'circle-opacity': 0.18 } })
+  map.addLayer({ id: 'me-dot', type: 'circle', source: 'me', paint: { 'circle-radius': 7, 'circle-color': ME_BLUE, 'circle-stroke-width': 2.5, 'circle-stroke-color': '#ffffff' } })
+  map.addLayer({ id: 'points', type: 'circle', source: 'events', filter: ['!', ['has', 'point_count']], layout: { 'circle-sort-key': ['get', 'n'] }, paint: {
+    // El zoom ha d'anar a dalt de tot de l'expressió (norma de MapLibre)
+    'circle-radius': ['interpolate', ['linear'], ['zoom'],
+      5, ['case', ['>', ['get', 'n'], 1], ['step', ['get', 'n'], 11, 5, 14, 10, 17], 4],
+      10, ['case', ['>', ['get', 'n'], 1], ['step', ['get', 'n'], 12, 5, 15, 10, 18], 7]],
+    'circle-color': ['case', ['>', ['get', 'n'], 1], ink.fg, ['>', ['get', 'espurnes'], 0], ACCENT, ink.fg],
+    'circle-stroke-width': 2,
+    'circle-stroke-color': ink.bg,
+  } })
+  // Diverses notícies al mateix lloc exacte: el nombre dins del cercle
+  map.addLayer({ id: 'stack-count', type: 'symbol', source: 'events', filter: ['all', ['!', ['has', 'point_count']], ['>', ['get', 'n'], 1]], layout: {
+    'text-field': ['to-string', ['get', 'n']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-allow-overlap': true,
+  }, paint: { 'text-color': ink.bg } })
+  // Els grups van per sobre dels punts solts: el cercle gran sempre queda davant
   map.addLayer({ id: 'clusters', type: 'circle', source: 'events', filter: ['has', 'point_count'], paint: {
     'circle-color': ink.fg, 'circle-radius': ['step', ['get', 'total'], 15, 5, 20, 15, 26], 'circle-stroke-width': 2, 'circle-stroke-color': ink.bg,
   } })
   map.addLayer({ id: 'cluster-count', type: 'symbol', source: 'events', filter: ['has', 'point_count'], layout: {
     'text-field': ['to-string', ['get', 'total']], 'text-font': ['Noto Sans Bold'], 'text-size': 13, 'text-allow-overlap': true,
-  }, paint: { 'text-color': ink.bg } })
-  // Ubicacions aproximades (regió/país): anell buit en lloc de punt ple.
-  map.addLayer({ id: 'points', type: 'circle', source: 'events', filter: ['!', ['has', 'point_count']], paint: {
-    // El zoom ha d'anar a dalt de tot de l'expressió (norma de MapLibre)
-    'circle-radius': ['interpolate', ['linear'], ['zoom'],
-      5, ['case', ['>', ['get', 'n'], 1], ['step', ['get', 'n'], 11, 5, 14, 10, 17], ['get', 'approx'], 5, 4],
-      10, ['case', ['>', ['get', 'n'], 1], ['step', ['get', 'n'], 12, 5, 15, 10, 18], ['get', 'approx'], 9, 7]],
-    'circle-color': ['case', ['>', ['get', 'n'], 1], ink.fg, ['>', ['get', 'espurnes'], 0], ACCENT, ink.fg],
-    'circle-opacity': ['case', ['get', 'approx'], 0.12, 1],
-    'circle-stroke-width': 2,
-    'circle-stroke-color': ['case', ['get', 'approx'], ['case', ['>', ['get', 'espurnes'], 0], ACCENT, ink.fg], ink.bg],
-  } })
-  // Diverses notícies al mateix lloc exacte: el nombre dins del cercle
-  map.addLayer({ id: 'stack-count', type: 'symbol', source: 'events', filter: ['all', ['!', ['has', 'point_count']], ['>', ['get', 'n'], 1]], layout: {
-    'text-field': ['to-string', ['get', 'n']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-allow-overlap': true,
   }, paint: { 'text-color': ink.bg } })
 }
 
@@ -76,7 +83,6 @@ export default function MapView() {
   const mapRef = useRef<MlMap | null>(null)
   const eventsRef = useRef<FeedEvent[]>([])
   const cache = useRef<{ key: string; byId: Map<string, FeedEvent> }>({ key: '', byId: new Map() })
-  const me = useRef<Marker | null>(null)
   const [events, setEvents] = useState<FeedEvent[]>([])
   const [picked, setPicked] = useState<FeedEvent[]>([])
   const [inView, setInView] = useState(0)
@@ -204,15 +210,12 @@ export default function MapView() {
     navigator.geolocation.getCurrentPosition((p) => {
       const center: [number, number] = [p.coords.longitude, p.coords.latitude]
       set({ locationEnabled: true })
-      if (!me.current) {
-        const dot = document.createElement('div')
-        dot.style.cssText = `width:14px;height:14px;background:${ACCENT};border:2px solid ${INK[isDark() ? 'dark' : 'light'].bg};box-shadow:0 0 0 1px ${ACCENT}`
-        me.current = new Marker({ element: dot }).setLngLat(center).addTo(mapRef.current!)
-      } else me.current.setLngLat(center)
+      meAt = center
+      ;(mapRef.current?.getSource('me') as GeoJSONSource | undefined)?.setData(meData())
       mapRef.current?.flyTo({ center, zoom: 10.5, duration: reducedMotion() ? 0 : 1400 })
     }, () => toast('No s’ha pogut obtenir la ubicació'), { timeout: 8000 })
   }
-  useEffect(() => { if (locationEnabled && section === 'mapa' && !me.current) locate() }, [section === 'mapa'])
+  useEffect(() => { if (locationEnabled && section === 'mapa' && !meAt) locate() }, [section === 'mapa'])
 
   const search = async (e: React.FormEvent) => {
     e.preventDefault()

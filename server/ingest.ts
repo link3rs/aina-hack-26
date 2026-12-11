@@ -1,7 +1,7 @@
 import { XMLParser } from 'fast-xml-parser'
 import { db, env } from './db'
 import { ainaReady, chatJson, decide, translate } from './aina'
-import { AGENCIES, CATEGORY_KEYWORDS, PLACES, SOURCES, type Place } from './catalog'
+import { AGENCIES, CATEGORY_KEYWORDS, EXTRA_FEEDS, PLACES, SOURCES, type Place } from './catalog'
 import { pageImage, readArticle, resolveGoogleNews } from './search'
 
 const FOREIGN_PER_CYCLE = Number(process.env.FOREIGN_PER_CYCLE ?? 24)
@@ -232,7 +232,7 @@ export async function outsiders(arts: { title: string }[], reference: string, su
 }
 const GROUP_SURE = Number(process.env.GROUP_SURE ?? 0.9)
 const GROUP_CHECK = process.env.GROUP_CHECK !== 'off'
-const MAX_GROUP_CHECKS = Number(process.env.MAX_GROUP_CHECKS ?? 6)
+const MAX_GROUP_CHECKS = Number(process.env.MAX_GROUP_CHECKS ?? 14)
 
 // ───────────────────────── Pipeline
 export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number; translated?: number; rejected?: number; positives?: number }
@@ -268,7 +268,9 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
     const foreign: { source_id: string; lang: string; item: Parsed }[] = []
     if (!o.skipFeeds) await Promise.all((sources ?? []).map(async (s) => {
       try {
-        let items = (await fetchFeed(s.feed_url)).filter((i) => Date.parse(i.published_at) > since && Date.parse(i.published_at) < Date.now() + 3600_000)
+        const extra = (await Promise.all((EXTRA_FEEDS[s.domain as string] ?? []).map((u) => fetchFeed(u).catch(() => [] as Parsed[])))).flat()
+        const seenUrl = new Set<string>()
+        let items = [...await fetchFeed(s.feed_url), ...extra].filter((i) => !seenUrl.has(i.url) && seenUrl.add(i.url)).filter((i) => Date.parse(i.published_at) > since && Date.parse(i.published_at) < Date.now() + 3600_000)
         // Altres llengües: es reserven per traduir-les al català abans de desar-les
         if (s.language !== 'ca' && s.language !== 'es') { foreign.push(...items.slice(0, 12).map((item) => ({ source_id: s.id as string, lang: s.language as string, item }))); items = [] }
         const rows = items.map((i) => ({
@@ -435,10 +437,10 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
     }
 
     // 10. Titulars i resums (només amb models AINA; sense clau, queden pendents)
-    if (o.enrich !== false) stats.enriched = await enrichEvents(8)
+    if (o.enrich !== false) stats.enriched = await enrichEvents(14)
 
     // 11. Ubicació precisa: la decideix ALIA; Nominatim només converteix el nom en coordenades
-    if (o.enrich !== false) stats.located = await locateEvents(10)
+    if (o.enrich !== false) stats.located = await locateEvents(16)
 
     // 12. Fotos: si el feed no en portava, es llegeix la imatge principal de la pàgina de l'article
     if (o.enrich !== false) { stats.hydrated = await hydrateEvents(8, 2); stats.images = await fillImages(12); stats.refined = await refineLocations(6); stats.positives = await markPositives(12) }

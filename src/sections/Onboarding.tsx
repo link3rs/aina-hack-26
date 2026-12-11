@@ -11,12 +11,12 @@ export function InterestPicker() {
   const set = useStore((s) => s.set)
   return (
     <div className="flex flex-wrap gap-2">
-      {[POSITIVES, ...CATEGORIES].map(([slug, name]) => {
+      {[...CATEGORIES, POSITIVES].map(([slug, name]) => {
         const on = interests.includes(slug)
         return (
           <motion.button key={slug} type="button" aria-pressed={on} whileTap={{ scale: 0.94 }} transition={spring}
             onClick={() => { haptic(); set({ interests: on ? interests.filter((i) => i !== slug) : [...interests, slug] }) }}
-            className={cx('h-10 border px-3.5 text-[14px]', slug === 'positives' ? cx('positive-block font-bold', on ? 'ring-2 ring-fg ring-offset-2 ring-offset-[var(--bg)]' : 'opacity-80') : on ? 'border-fg bg-fg font-bold text-bg' : 'border-line')}>{name}</motion.button>
+            className={cx('h-10 border px-3.5 text-[14px]', slug === 'positives' ? cx('positive-block font-bold', on ? 'ring-2 ring-fg ring-offset-2 ring-offset-[var(--bg)]' : 'opacity-80') : on ? 'border-fg bg-fg font-bold text-bg' : 'border-line')}>{name}{slug === 'positives' && <span className="text-accent"> :)</span>}</motion.button>
         )
       })}
     </div>

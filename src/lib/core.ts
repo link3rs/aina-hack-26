@@ -41,7 +41,7 @@ export const CATEGORIES: [string, string][] = [
   ['salut', 'Salut'], ['successos', 'Successos'],
 ]
 /** Categoria transversal: bones notícies, decidides per CatDecide. */
-export const POSITIVES: [string, string] = ['positives', 'Positives :)']
+export const POSITIVES: [string, string] = ['positives', 'Positives']
 export const catName = (slug: string | null) => CATEGORIES.find(([s]) => s === slug)?.[1] ?? 'Actualitat'
 
 export const VERIFICATION: Record<FeedEvent['verification_status'], string> = {

@@ -2,6 +2,14 @@
 
 export type SourceSeed = { name: string; domain: string; feed_url: string; owner_group: string; language: 'ca' | 'es' | 'en' | 'fr' | 'de' | 'it' | 'pt'; scope: string }
 
+/** Seccions territorials d'un mitjà ja catalogat: es llegeixen a més del seu feed principal. */
+export const EXTRA_FEEDS: Record<string, string[]> = {
+  'lavanguardia.com': ['barcelona', 'girona', 'tarragona', 'lleida'].map((t) => `https://www.lavanguardia.com/rss/local/${t}.xml`),
+  'elpuntavui.cat': ['barcelona', 'girona'].map((t) => `https://www.elpuntavui.cat/${t}.feed?type=rss`),
+  '20minutos.es': ['https://www.20minutos.es/rss/barcelona/'],
+  'vilaweb.cat': ['https://www.vilaweb.cat/categoria/pais/principat/feed/'],
+}
+
 // owner_group identifica el grup editor: dos mitjans del mateix grup compten com una sola font independent.
 export const SOURCES: SourceSeed[] = [
   { name: 'VilaWeb', domain: 'vilaweb.cat', feed_url: 'https://www.vilaweb.cat/feed/', owner_group: 'VilaWeb', language: 'ca', scope: 'nacional' },
@@ -42,6 +50,26 @@ export const SOURCES: SourceSeed[] = [
   { name: 'Der Spiegel', domain: 'spiegel.de', feed_url: 'https://www.spiegel.de/ausland/index.rss', owner_group: 'Spiegel', language: 'de', scope: 'internacional' },
   { name: 'ANSA', domain: 'ansa.it', feed_url: 'https://www.ansa.it/sito/notizie/mondo/mondo_rss.xml', owner_group: 'ANSA', language: 'it', scope: 'internacional' },
   { name: 'la Repubblica', domain: 'repubblica.it', feed_url: 'https://www.repubblica.it/rss/esteri/rss2.0.xml', owner_group: 'GEDI', language: 'it', scope: 'internacional' },
+  // Premsa local i comarcal: és la que porta notícies situades arreu del territori
+  { name: 'Diari de Terrassa', domain: 'diarideterrassa.com', feed_url: 'https://www.diarideterrassa.com/feed/', owner_group: 'Diari de Terrassa', language: 'ca', scope: 'local' },
+  { name: 'El Vallenc', domain: 'elvallenc.cat', feed_url: 'https://www.elvallenc.cat/feed/', owner_group: 'El Vallenc', language: 'ca', scope: 'local' },
+  { name: 'Pallars Digital', domain: 'pallarsdigital.cat', feed_url: 'https://www.pallarsdigital.cat/rss', owner_group: 'Pallars Digital', language: 'ca', scope: 'local' },
+  { name: 'Revista Cambrils', domain: 'revistacambrils.cat', feed_url: 'https://www.revistacambrils.cat/rss', owner_group: 'Revista Cambrils', language: 'ca', scope: 'local' },
+  { name: "Setmanari L'Ebre", domain: 'setmanarilebre.cat', feed_url: 'https://www.setmanarilebre.cat/rss', owner_group: "L'Ebre", language: 'ca', scope: 'local' },
+  { name: 'Ebredigital', domain: 'ebredigital.cat', feed_url: 'https://www.ebredigital.cat/feed/', owner_group: 'Ebredigital', language: 'ca', scope: 'local' },
+  { name: 'Tarragona Digital', domain: 'tarragonadigital.com', feed_url: 'https://www.tarragonadigital.com/rss', owner_group: 'Tarragona Digital', language: 'ca', scope: 'local' },
+  { name: 'Reusdigital', domain: 'reusdigital.cat', feed_url: 'https://www.reusdigital.cat/rss', owner_group: 'Reusdigital', language: 'ca', scope: 'local' },
+  { name: 'La Mañana', domain: 'lamanyana.cat', feed_url: 'https://www.lamanyana.cat/feed/', owner_group: 'La Mañana', language: 'ca', scope: 'local' },
+  { name: 'Social.cat', domain: 'social.cat', feed_url: 'https://www.social.cat/rss', owner_group: 'Social.cat', language: 'ca', scope: 'nacional' },
+  { name: 'Metrópoli Abierta', domain: 'metropoliabierta.com', feed_url: 'https://www.metropoliabierta.com/rss', owner_group: 'El Español', language: 'es', scope: 'local' },
+  { name: 'Crónica Global', domain: 'cronicaglobal.elespanol.com', feed_url: 'https://cronicaglobal.elespanol.com/rss', owner_group: 'El Español', language: 'es', scope: 'nacional' },
+  { name: 'El Español', domain: 'elespanol.com', feed_url: 'https://www.elespanol.com/rss/', owner_group: 'El Español', language: 'es', scope: 'estatal' },
+  { name: 'infoLibre', domain: 'infolibre.es', feed_url: 'https://www.infolibre.es/rss/', owner_group: 'infoLibre', language: 'es', scope: 'estatal' },
+  { name: 'El Independiente', domain: 'elindependiente.com', feed_url: 'https://www.elindependiente.com/feed/', owner_group: 'El Independiente', language: 'es', scope: 'estatal' },
+  { name: 'laSexta', domain: 'lasexta.com', feed_url: 'https://www.lasexta.com/rss/351410.xml', owner_group: 'Atresmedia', language: 'es', scope: 'estatal' },
+  { name: 'El HuffPost', domain: 'huffingtonpost.es', feed_url: 'https://www.huffingtonpost.es/feeds/index.xml', owner_group: 'Prisa', language: 'es', scope: 'estatal' },
+  { name: 'Expansión', domain: 'expansion.com', feed_url: 'https://www.expansion.com/rss/portada.xml', owner_group: 'Unidad Editorial', language: 'es', scope: 'estatal' },
+  { name: 'Mundo Deportivo', domain: 'mundodeportivo.com', feed_url: 'https://www.mundodeportivo.com/rss/home.xml', owner_group: 'Grup Godó', language: 'es', scope: 'estatal' },
   { name: 'Público', domain: 'publico.pt', feed_url: 'https://feeds.feedburner.com/PublicoRSS', owner_group: 'Sonae', language: 'pt', scope: 'internacional' },
 ]
 

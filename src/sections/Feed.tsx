@@ -146,7 +146,7 @@ export default function Feed() {
   const sentinel = useRef<HTMLDivElement>(null)
 
   const events = useMemo(() => (feed.data?.pages.flat() ?? []).filter((e) => !hidden.has(e.id)), [feed.data, hidden])
-  const tabs: [string, string][] = [['tot', 'Tot'], ...(interests.length ? [['per-a-tu', 'Per a tu'] as [string, string]] : []), POSITIVES, ...CATEGORIES]
+  const tabs: [string, string][] = [['tot', 'Tot'], ...(interests.length ? [['per-a-tu', 'Per a tu'] as [string, string]] : []), ...CATEGORIES, POSITIVES]
   const heading = filter === 'tot' ? 'Notícies' : tabs.find(([slug]) => slug === filter)?.[1] ?? 'Notícies'
 
   // Scroll infinit
@@ -191,7 +191,7 @@ export default function Feed() {
           {tabs.map(([slug, name]) => (
             <button key={slug} onClick={() => { haptic(); setFilter(slug); scroller.current?.scrollTo({ top: 0 }) }} aria-current={filter === slug}
               className={cx('relative h-12 shrink-0 whitespace-nowrap text-[14px] font-bold tracking-tight', slug === 'positives' ? 'text-[#0e0e0c]' : filter === slug ? 'text-fg' : 'text-muted')}>
-              {slug === 'positives' ? <span className="positive-chip">{name}</span> : name}
+              {slug === 'positives' ? <span className="positive-chip">{name} <span className="text-accent">:)</span></span> : name}
               {filter === slug && <span className="absolute inset-x-0 bottom-0 h-[2px] bg-accent" />}
             </button>
           ))}
@@ -202,7 +202,7 @@ export default function Feed() {
           <AnimatePresence mode="wait" initial={false}>
             <motion.h1 key={filter} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} transition={{ ...soft, duration: 0.22 }}
               className={cx('display mt-3 break-words', heading.length > 12 ? 'text-[44px] md:text-[80px]' : 'text-[64px] md:text-[104px]')}>
-              {heading}<span className="text-accent">.</span>
+              {heading}{filter === 'positives' ? <span className="text-accent"> :)</span> : <span className="text-accent">.</span>}
             </motion.h1>
           </AnimatePresence>
           <p className="mt-3 max-w-[40ch] text-[14px] leading-snug text-muted">{SUBTITLES[filter] ?? SUBTITLES.tot}</p>
