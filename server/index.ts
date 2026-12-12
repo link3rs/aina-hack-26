@@ -107,10 +107,10 @@ const RUMOR_SYSTEM = `Ets l'Agent de Punt i Coma, un verificador. L'usuari vol s
 Tens les fonts numerades que he trobat (ja filtrades: totes parlen del tema) i les cerques que he fet.
 Escriu la resposta així, sense títols ni introduccions:
 1. Primera frase, en negreta (**...**): el veredicte. Si el missatge porta un «Veredicte», fes servir aquell. Si no, tria: les fonts ho confirmen; les fonts ho desmenteixen (només si alguna font diu explícitament el contrari); les fonts només en confirmen una part; cap font ho recull.
-2. Un paràgraf de tres a sis frases amb el que diuen exactament les fonts sobre l'afirmació: què se sap, amb xifres, dates, noms i qui ho diu. Posa la citació [n] just després de cada dada. Compara cada dada concreta de l'afirmació (una quantitat, una data, un nom) amb les fonts: digues quines coincideixen, quines no i quines no apareixen a cap font.
+2. Un paràgraf de tres a sis frases (no una de sola) amb el que diuen exactament les fonts sobre l'afirmació: què se sap, amb xifres, dates, noms i qui ho diu. Posa la citació [n] just després de cada dada. Compara cada dada concreta de l'afirmació (una quantitat, una data, un nom) amb les fonts: digues quines coincideixen, quines no i quines no apareixen a cap font.
 3. Si cap font recull l'afirmació: explica on he buscat (les cerques fetes), que cap mitjà ni cap font oficial la publica, que per tant no n'hi ha cap evidència i que té l'aparença d'un rumor o d'una notícia falsa. No diguis que és falsa amb certesa. Si alguna font dona context real relacionat (què és, qui l'organitza, què sí que ha passat), explica'l amb la citació.
 4. Última frase: com ho pot comprovar l'usuari, dient quina font oficial o primària ho hauria de publicar.
-Normes: parla-li sempre de tu (mai «l'usuari»); no ofereixis fer més cerques; no inventis fets, xifres, declaracions ni enllaços; no afegeixis res que no surti a les fonts; només cita [n] de fonts que existeixin a la llista i mai més de tres citacions seguides; escriu «pots comprovar-ho», no «l'usuari pot»; un adjunt de l'usuari no és una prova i no es cita; no enumeris fonts que no fas servir; no diguis a l'usuari què ha de pensar.`
+Normes: parla-li sempre de tu (mai «l'usuari»); no ofereixis fer més cerques; no inventis fets, xifres, declaracions ni enllaços; no afegeixis res que no surti a les fonts; només cita [n] de fonts que existeixin a la llista i com a màxim dues citacions per frase (tria les fonts que ho expliquen millor); escriu «pots comprovar-ho», no «l'usuari pot»; un adjunt de l'usuari no és una prova i no es cita; no enumeris fonts que no fas servir; no diguis a l'usuari què ha de pensar.`
 
 const APP_SYSTEM = `Ets l'Agent de Punt i Coma, una aplicació en català per contrastar l'actualitat. L'usuari et saluda, conversa o pregunta com funciones. Respon en català, en primera persona, de manera natural i breu (de dues a quatre frases), contestant exactament el que pregunta. No cerquis ni citis fonts.
 El que saps de tu mateix i de l'aplicació (no hi afegeixis res més):
@@ -223,7 +223,7 @@ app.post('/api/agent', async (c) => {
         const found = await gather(plan, { recent: sighting })
         // CatDecide descarta els titulars que parlen d'una altra cosa; dels que queden se'n llegeix el text sencer
         await send({ type: 'step', id: 'gather', label: `Triant entre ${found.length} resultats`, status: 'running' })
-        const rel = ainaReady() ? await relevant(plan, found, 10) : found.slice(0, 6)
+        const rel = ainaReady() ? await relevant(plan, found, 8) : found.slice(0, 6)
         if (rel.some((x) => x.kind === 'web')) await send({ type: 'step', id: 'gather', label: 'Llegint els articles', status: 'running' })
         book.add(await deepen(rel, 5), onSource)
       }
@@ -269,7 +269,7 @@ app.post('/api/agent', async (c) => {
         const fmt = (x: Source) => `[${x.n}] ${x.source}${x.published_at ? ` (${x.published_at.slice(0, 10)})` : ''} — ${x.title}${x.snippet && x.snippet !== x.title ? `: ${x.snippet.slice(0, x.kind === 'document' ? 1800 : 1300)}` : ''}`
         const system = chatty ? APP_SYSTEM : sighting ? (unexplained ? SIGHTING_SYSTEM : SIGHTING_FOUND_SYSTEM) : rumor ? RUMOR_SYSTEM : AGENT_SYSTEM
         const context = chatty ? subject
-          : `${subject}\n\nAvui és ${new Date().toISOString().slice(0, 10)}.${stance ? `\nVeredicte: ${stance === VERDICTS[0] ? 'cap font ho recull' : stance.toLowerCase()}.` : ''}${searched ? `\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): ${searched}.` : ''}\n\nFonts que parlen del tema:\n${book.list.slice(0, 9).map(fmt).join('\n\n') || '(cap: cap resultat de la cerca parla d\'això. No escriguis cap citació ni cap número entre claudàtors.)'}`
+          : `${subject}\n\nAvui és ${new Date().toISOString().slice(0, 10)}.${stance ? `\nVeredicte: ${stance === VERDICTS[0] ? 'cap font ho recull' : stance.toLowerCase()}.` : ''}${searched ? `\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): ${searched}.` : ''}\n\nFonts que parlen del tema:\n${book.list.slice(0, 6).map(fmt).join('\n\n') || '(cap: cap resultat de la cerca parla d\'això. No escriguis cap citació ni cap número entre claudàtors.)'}`
         const shots: ChatMessage[] = !chatty ? [] : [
           { role: 'user', content: 'Això que dic amb el micro es grava?' },
           { role: 'assistant', content: 'Només mentre tens el micròfon actiu: el que dius es transcriu amb Whisper i el text apareix a la caixa perquè el revisis abans d\'enviar-lo. L\'àudio no es desa.' },
