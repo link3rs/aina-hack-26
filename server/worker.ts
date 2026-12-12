@@ -2,6 +2,7 @@
 import { ainaReady } from './aina'
 import { runIngestion } from './ingest'
 import { enqueuePending, verifyCycle } from './queue'
+import { watchCycle } from './watches'
 
 const INGEST_EVERY_MIN = Number(process.env.INGEST_EVERY_MIN ?? 5)
 const AUTO_VERIFY_PER_CYCLE = Number(process.env.AUTO_VERIFY_PER_CYCLE ?? 6)
@@ -34,6 +35,13 @@ const tick = async () => {
 }
 void tick()
 setInterval(tick, INGEST_EVERY_MIN * 60_000)
+// Seguiments del que han vist els usuaris: es revisen quan toca (3, 6, 9, 24 i 48 hores)
+let watching = false
+setInterval(() => {
+  if (watching) return
+  watching = true
+  void watchCycle().catch((e) => console.error('[watch]', e.message)).finally(() => { watching = false })
+}, 120_000)
 let verifying = false
 setInterval(() => {
   if (verifying) return

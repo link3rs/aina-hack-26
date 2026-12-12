@@ -5,6 +5,7 @@ import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { readFile } from 'node:fs/promises'
 import { db, env, userDb, userFromToken } from './db'
+import { explains, SCHEDULE_H, watchQuery } from './watches'
 import { ainaReady, chatStream, decide, listModels, speak, transcribe, translate, type ChatMessage } from './aina'
 import { investigate, runEventTallafocs, type TfEvent } from './tallafocs'
 import { SourceBook, imageTone, extractUrls, fetchPage, keywords, describeImage, readImageText, visionReady, searchIndexed, searchNews, searchWiki, type Source } from './search'
@@ -40,6 +41,46 @@ app.use('/api/*', async (c, next) => {
   c.header('Cache-Control', 'no-store')
 })
 
+// ───────────────────────── Seguiments (el que has vist i encara no és notícia)
+const watchOwner = async (c: any) => {
+  const { auth, key } = await caller(c)
+  const device = String(c.req.header('x-device') ?? '').slice(0, 64)
+  if (!auth && !/^[a-f0-9-]{20,64}$/i.test(device)) return null
+  return { auth, key, column: auth ? 'user_id' : 'device_id', value: auth ? auth.user.id : device }
+}
+const WATCH_FIELDS = 'id,text,status,checks_done,next_check_at,result_title,result_body,result_sources,resolved_at,seen_at,created_at'
+app.get('/api/push-key', (c) => c.json({ key: process.env.VAPID_PUBLIC_KEY ?? null }))
+app.get('/api/watches', async (c) => {
+  const o = await watchOwner(c)
+  if (!o) return c.json({ watches: [] })
+  const { data } = await (await db()).from('watches').select(WATCH_FIELDS).eq(o.column, o.value).neq('status', 'cancelat').order('created_at', { ascending: false }).limit(20)
+  return c.json({ watches: data ?? [], hours: SCHEDULE_H })
+})
+app.post('/api/watches', async (c) => {
+  const o = await watchOwner(c)
+  if (!o) return c.json({ error: 'No he pogut identificar aquest dispositiu.' }, 400)
+  if (limited(`watch:${o.key}`, 6, 3600_000)) return c.json({ error: 'Massa seguiments seguits. Torna-ho a provar més tard.' }, 429)
+  const body = await c.req.json().catch(() => ({})) as { text?: string; push?: unknown }
+  const text = String(body.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 500)
+  if (text.length < 12) return c.json({ error: 'Explica una mica més què has vist.' }, 400)
+  const cdb = await db()
+  const { count } = await cdb.from('watches').select('id', { count: 'exact', head: true }).eq(o.column, o.value).eq('status', 'actiu')
+  if ((count ?? 0) >= 5) return c.json({ error: 'Ja tens cinc seguiments actius. Tanca\'n algun per obrir-ne un de nou.' }, 409)
+  const push = body.push && typeof body.push === 'object' && /^https:\/\//.test(String((body.push as any).endpoint ?? '')) ? body.push : null
+  const { data, error } = await cdb.from('watches').insert({ [o.column]: o.value, text, query: await watchQuery(text), next_check_at: new Date(Date.now() + SCHEDULE_H[0] * 3600_000).toISOString(), push }).select(WATCH_FIELDS).single()
+  if (error) return c.json({ error: 'No s\'ha pogut crear el seguiment.' }, 500)
+  return c.json({ watch: data })
+})
+app.post('/api/watches/:id/:action', async (c) => {
+  const o = await watchOwner(c)
+  if (!o) return c.json({ error: 'No autoritzat' }, 401)
+  const action = c.req.param('action')
+  const patch = action === 'seen' ? { seen_at: new Date().toISOString() } : action === 'cancel' ? { status: 'cancelat' } : null
+  if (!patch) return c.json({ error: 'Acció desconeguda' }, 400)
+  await (await db()).from('watches').update(patch).eq('id', c.req.param('id')).eq(o.column, o.value)
+  return c.json({ ok: true })
+})
+
 app.get('/api/health', (c) => c.json({ ok: true, aina: ainaReady(), vision: visionReady(), models: env.models }))
 
 app.get('/api/image-tone', async (c) => {
@@ -64,6 +105,14 @@ const RUMOR_SYSTEM = `Ets l'Agent de Punt i Coma. L'usuari et porta una afirmaci
 - Parla en primera persona («no he trobat»). Un adjunt de l'usuari no és una font: no el citis com a prova.
 - No inventis fets, xifres, declaracions ni enllaços. No diguis a l'usuari què ha de pensar.`
 
+const SIGHTING_SYSTEM = `Ets l'Agent de Punt i Coma. L'usuari explica una cosa que ha vist ell mateix i vol saber què és. Cap font trobada ho explica encara.
+Respon en català, en primera persona i en tres o quatre frases:
+1. Comença en negreta dient que encara no he trobat cap notícia ni font oficial que ho expliqui, i que és normal quan una cosa acaba de passar.
+2. Si pot ser una emergència (foc, fum, un accident, una explosió), recorda que si creu que ningú ha avisat truqui al 112.
+3. Acaba dient que pot activar el seguiment i que ho tornaré a buscar d'aquí a 3, 6, 9, 24 i 48 hores per avisar-lo quan se sàpiga què era.
+No facis suposicions sobre què pot ser, no parlis de titulars que tractin d'un altre fet i no citis fonts.`
+const SIGHTING_FOUND_SYSTEM = `Ets l'Agent de Punt i Coma. L'usuari explica una cosa que ha vist ell mateix i vol saber què és. Entre les fonts n'hi ha que ho expliquen.
+Respon en català i en tres o quatre frases, parlant-li de tu («el que has vist»): comença en negreta dient què és el que ha vist segons les fonts i de quan és la notícia, dona els detalls que publiquen (lloc, hora, causa si es coneix) amb citacions [n], i no hi afegeixis res que les fonts no diguin.`
 const VERDICTS = ['Cap font en parla', 'Les fonts ho confirmen', 'Les fonts ho desmenteixen'] as const
 
 app.post('/api/agent', async (c) => {
@@ -137,17 +186,21 @@ app.post('/api/agent', async (c) => {
       const vague = message.length < 60
       const claimText = inline.length && vague ? fromImage(inline[0].text).slice(0, 400) : message
       const intent = ainaReady() && !body.eventId ? await decide(claimText.slice(0, 600), 'Què fa aquest missatge?', ['Fa una pregunta', 'Afirma un fet o un rumor que cal contrastar']) : null
-      const rumor = intent?.choice.startsWith('Afirma') === true && intent.p >= 0.6
+      // CatDecide: explica una cosa que ha presenciat ella mateixa (fum, un incendi, un accident…)? Llavors pot ser que encara no hi hagi notícia.
+      const witness = ainaReady() && !body.eventId && !body.tallafocs ? await decide(claimText.slice(0, 600), 'La persona explica una cosa que ha presenciat ella mateixa fa poc (fum, foc, un accident, sirenes, una explosió, un tall, policia…) i vol saber què és?', ['Sí, ho ha presenciat ella mateixa', 'No, ho ha llegit o li ho han dit']) : null
+      const sighting = witness?.choice.startsWith('Sí') === true && witness.p >= 0.7
+      const rumor = sighting || (intent?.choice.startsWith('Afirma') === true && intent.p >= 0.6)
       // Sense la fórmula d'entrada («he vist que», «diuen que»…), que només embruta la cerca
       const core = claimText.replace(/^\s*(ei[,!]?\s*)?((he|hem) (vist|llegit|sentit)|m'han dit|em diuen|diuen|es diu|corre el rumor|és (veritat|cert)|he visto|dicen|me han dicho)\s+(que\s+)?/i, '')
       const q = keywords(core)
       if (q.split(' ').length >= 2 || !book.list.length) {
-        const short = keywords(core, 5)
+        // D'una cosa vista en persona, ALIA en treu la cerca (tipus de fet i lloc)
+        const short = sighting ? await watchQuery(claimText) : keywords(core, 5)
         // Per a un rumor: es busca també en castellà (la consulta la tradueix SalamandraTA) i només amb els noms propis
         const names = [...new Set(core.match(/\p{Lu}[\p{L}'’·-]{2,}/gu) ?? [])].slice(0, 4).join(' ')
         const qEs = rumor ? (await translate(core.slice(0, 200), 'ca', 'es').catch(() => null)) : null
         const [indexed, news, more, es, wiki] = await Promise.all([
-          searchIndexed(q), searchNews(q, 'ca', 5),
+          searchIndexed(q), searchNews(sighting ? `${q} when:2d` : q, 'ca', 5),
           rumor && short !== q ? Promise.all([searchIndexed(short), searchNews(short, 'ca', 4)]).then((r) => r.flat()) : Promise.resolve([]),
           rumor ? searchNews(keywords(qEs ?? core, 6), 'es', 4) : Promise.resolve([]), rumor ? searchWiki(short, 1) : Promise.resolve([]),
         ])
@@ -159,7 +212,17 @@ app.post('/api/agent', async (c) => {
       }
       await send({ type: 'step', id: 'gather', label: 'Fonts reunides', status: 'done', detail: `${book.list.length} fonts` })
       // CatDecide: què diuen les fonts sobre el rumor? (es mostra a part, abans de la resposta)
-      if (rumor && !body.tallafocs) {
+      let unexplained = false
+      if (sighting) {
+        // Només compta la premsa de les últimes hores: algun titular explica el que ha vist?
+        const fresh = book.list.filter((x) => x.kind !== 'document' && x.source !== 'Viquipèdia').slice(0, 8)
+        let explained = false
+        for (const x of fresh) {
+          if (await explains(claimText, x.title)) { explained = true; break }
+        }
+        unexplained = !explained
+        if (unexplained) await send({ type: 'watch', text: claimText.slice(0, 500), hours: SCHEDULE_H })
+      } else if (rumor && !body.tallafocs) {
         const heads = book.list.filter((x) => x.kind !== 'document').slice(0, 10).map((x) => `- ${x.title}`).join('\n')
         const v = heads ? await decide(`Afirmació: ${claimText.slice(0, 300)}\nTitulars trobats:\n${heads}`, 'Què diuen els titulars sobre l\'afirmació?', [...VERDICTS]) : { choice: VERDICTS[0], p: 1 }
         // Només es mostra si CatDecide n'està prou segur
@@ -185,7 +248,7 @@ app.post('/api/agent', async (c) => {
         research = { tallafocsId: tf?.id ?? null, claims: r.claims, espurnes: r.espurnes }
       } else {
         const msgs: ChatMessage[] = [
-          { role: 'system', content: rumor ? RUMOR_SYSTEM : AGENT_SYSTEM },
+          { role: 'system', content: sighting ? (unexplained ? SIGHTING_SYSTEM : SIGHTING_FOUND_SYSTEM) : rumor ? RUMOR_SYSTEM : AGENT_SYSTEM },
           ...(history.map((m) => ({ role: m.role as 'user' | 'assistant', content: String(m.content).slice(0, 1500) }))),
           { role: 'user', content: `${subject}\n\nFonts disponibles:\n${book.list.slice(0, 12).map((s) => `[${s.n}] ${s.source} — ${s.title}: ${s.snippet.slice(0, s.kind === 'article' ? 500 : 1800)}`).join('\n') || '(cap font trobada)'}` },
         ]

@@ -9,7 +9,7 @@ const UA = 'Mozilla/5.0 (compatible; PuntIComaBot/0.1; +https://veu.link3rs.com)
 const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', textNodeName: '#text' })
 
 export type Source = { n: number; url: string; title: string; source: string; snippet: string; kind: 'article' | 'web' | 'wiki' | 'document'; published_at?: string }
-type Found = Omit<Source, 'n'>
+export type Found = Omit<Source, 'n'>
 
 const get = (url: string, ms = 10000) => fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'ca,es;q=0.8,en;q=0.5' }, signal: AbortSignal.timeout(ms), redirect: 'follow' })
 

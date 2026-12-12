@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { cx, haptic, queryClient, supabase } from './lib/core'
 import { Boundary } from './components/Boundary'
 import { applyTheme, useStore, type Section } from './lib/store'
+import { unseen, useWatches } from './lib/watches'
 import { Icon, IconButton, Loader, Toasts, soft, spring } from './components/ui'
 import ContextMenu from './components/ContextMenu'
 import ReportSheet from './components/ReportSheet'
@@ -92,6 +93,7 @@ export default function App() {
   const go = useStore((s) => s.go)
   const set = useStore((s) => s.set)
   const unread = useUnread()
+  const solved = unseen(useWatches().data)
   const [visited, setVisited] = useState<Set<Section>>(new Set(['noticies']))
   const prev = useRef(0)
 
@@ -106,7 +108,10 @@ export default function App() {
   useEffect(() => {
     const id = new URLSearchParams(location.search).get('n')
     if (id && /^[0-9a-f-]{36}$/.test(id)) { useStore.getState().openDetail(id); history.replaceState(null, '', '/') }
+    if (new URLSearchParams(location.search).get('s') === 'agent') { useStore.getState().set({ section: 'agent' }); history.replaceState(null, '', '/') }
     if ('serviceWorker' in navigator && import.meta.env.PROD) void navigator.serviceWorker.register('/sw.js')
+    // En tocar un avís d'un seguiment, s'obre l'Agent
+    navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'open-agent') { useStore.getState().set({ section: 'agent' }); void queryClient.invalidateQueries({ queryKey: ['watches'] }) } })
   }, [])
 
   const index = NAV.findIndex(([s]) => s === section)
@@ -121,6 +126,7 @@ export default function App() {
           {section === s && <span className="absolute inset-x-6 top-0 h-[2px] bg-accent md:inset-x-4 md:bottom-0 md:top-auto" />}
           <motion.span animate={{ y: section === s ? -1 : 0, scale: section === s ? 1.06 : 1 }} transition={spring}><Icon name={icon} size={21} /></motion.span>
           <span className="text-[11px] font-bold tracking-tight md:text-[14px]">{label}</span>
+          {s === 'agent' && solved > 0 && <span className="absolute right-[30%] top-2 h-2 w-2 bg-accent md:right-1 md:top-3" />}
         </button>
       ))}
       {id === 'nav-bottom' && (

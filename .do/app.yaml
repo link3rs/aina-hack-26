@@ -30,6 +30,11 @@ envs:
   - key: GEMINI_MODEL
     scope: RUN_TIME
     value: gemini-3.1-flash-lite
+  - key: VAPID_PUBLIC_KEY
+    scope: RUN_TIME
+  - key: VAPID_PRIVATE_KEY
+    scope: RUN_TIME
+    type: SECRET
   - key: AINA_API_KEY
     type: SECRET
     scope: RUN_TIME

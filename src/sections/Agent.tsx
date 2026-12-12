@@ -5,13 +5,14 @@ import { ago, api, cx, haptic, queryClient, share, stream, supabase, type Source
 import { isSaved, useBookmarks, useReact, useToggleBookmark } from '../lib/data'
 import { listen, stopListening } from '../lib/audio'
 import { useStore } from '../lib/store'
+import { createWatch, useWatches, watchAction, type Watch } from '../lib/watches'
 import { Icon, IconButton, Loader, Sheet, soft, spring } from '../components/ui'
 import { emptyLive, reduceLive, ResearchLive, ResearchResult, resolve, type Live, type LiveClaim, type LiveEspurna } from '../components/Tallafocs'
 
 type Msg = {
   id?: string; role: 'user' | 'assistant'; content: string; citations: SourceRef[]
   research?: { tallafocsId?: string | null; claims: LiveClaim[]; espurnes: LiveEspurna[] } | null
-  live?: Live; streaming?: boolean; error?: string; tallafocs?: boolean; verdict?: string; attached?: { filename: string; preview?: string }[]
+  live?: Live; streaming?: boolean; error?: string; tallafocs?: boolean; verdict?: string; watch?: { text: string; state: 'offer' | 'saving' | 'on' | 'on-silent'; error?: string }; attached?: { filename: string; preview?: string }[]
 }
 type Attachment = { id: string | null; filename: string; text?: string; preview?: string; key: string }
 
@@ -48,6 +49,41 @@ function Rich({ text, onCite }: { text: string; onCite: (n: number) => void }) {
         return <p key={b} className="my-3 first:mt-0 last:mb-0">{lines.map((l, i) => <span key={i}>{i > 0 && <br />}{inline(l.replace(/^#+\s*/, ''), i)}</span>)}</p>
       })}
     </>
+  )
+}
+
+const clock = (iso: string) => new Date(iso).toLocaleString('ca', { weekday: 'short', hour: '2-digit', minute: '2-digit' })
+
+/** Un seguiment: pendent (amb l'hora de la propera revisió), resolt (què era, amb fonts) o tancat sense notícies. */
+function WatchRow({ w }: { w: Watch }) {
+  const [open, setOpen] = useState(false)
+  const done = w.status !== 'actiu'
+  const fresh = done && !w.seen_at
+  return (
+    <li className="border-b border-line py-3.5">
+      <button type="button" className="flex w-full items-start gap-3 text-left" onClick={() => { haptic(); setOpen(!open); if (fresh) void watchAction(w.id, 'seen') }}>
+        <span className={cx('mt-[7px] h-2 w-2 shrink-0', w.status === 'resolt' ? 'bg-accent' : w.status === 'actiu' ? 'border border-fg' : 'bg-[var(--line)]')} />
+        <span className="min-w-0 flex-1">
+          <span className={cx('block text-[15px] leading-snug', fresh && 'font-bold')}>{w.status === 'resolt' ? w.result_title : w.text}</span>
+          <span className="label mt-1 block text-muted">{w.status === 'actiu' ? `Revisió ${w.checks_done + 1} de 5 · ${clock(w.next_check_at)}` : w.status === 'resolt' ? `Ja se sap què era · ${ago(w.resolved_at ?? w.created_at)}` : 'Tancat sense notícies'}</span>
+        </span>
+        <span className="label mt-1 text-muted">{open ? 'Amaga' : 'Mostra'}</span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={soft} className="overflow-hidden pl-5">
+            {done && <p className="mt-3 text-[15px] leading-snug">{w.result_body}</p>}
+            <p className="mt-3 text-[13px] leading-snug text-muted">Vas dir: «{w.text}»</p>
+            {!!w.result_sources?.length && (
+              <ul className="mt-3 space-y-1.5">
+                {w.result_sources.map((s) => <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer" className="text-[14px] leading-snug underline underline-offset-4"><b>{s.source}</b> — {s.title}</a></li>)}
+              </ul>
+            )}
+            <button type="button" className="label mt-3 py-1 text-muted underline underline-offset-4" onClick={() => void watchAction(w.id, 'cancel')}>{done ? 'Treu de la llista' : 'Deixa de seguir-ho'}</button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </li>
   )
 }
 
@@ -129,6 +165,18 @@ export default function Agent() {
     return () => clearInterval(t)
   }, [messages.length === 0, section])
 
+  // Seguiments: el que l'usuari ha vist i encara no és notícia
+  const watches = useWatches()
+  const follow = async (i: number) => {
+    const w = messages[i]?.watch
+    if (!w || w.state !== 'offer') return
+    haptic('medium')
+    const patch = (watch: Msg['watch']) => setMessages((list) => list.map((m, j) => (j === i ? { ...m, watch } : m)))
+    patch({ ...w, state: 'saving' })
+    try { const r = await createWatch(w.text); patch({ ...w, state: r.notified ? 'on' : 'on-silent' }) }
+    catch (e) { patch({ ...w, state: 'offer', error: (e as Error).message }) }
+  }
+
   const patchLast = (fn: (m: Msg) => Msg) => setMessages((list) => list.map((m, i) => (i === list.length - 1 ? fn(m) : m)))
 
   const send = async (override?: string, regenerate = false) => {
@@ -150,6 +198,7 @@ export default function Agent() {
         if (e.type === 'meta') setConversationId(e.conversationId)
         else if (e.type === 'done') patchLast((m) => ({ ...m, id: e.messageId, streaming: false, citations: m.live?.sources ?? [], research: m.tallafocs && m.live ? { claims: m.live.claims, espurnes: m.live.espurnes } : null }))
         else if (e.type === 'stance') patchLast((m) => ({ ...m, verdict: e.verdict }))
+        else if (e.type === 'watch') patchLast((m) => ({ ...m, watch: { text: e.text, state: 'offer' } }))
         else if (e.type === 'error') patchLast((m) => ({ ...m, streaming: false, error: e.message }))
         else {
           if (e.type === 'espurna') haptic()
@@ -258,6 +307,14 @@ export default function Agent() {
                   </motion.button>
                 ))}
               </div>
+              {!!watches.data?.length && (
+                <section className="mt-10">
+                  <h2 className="label text-muted">Seguiments</h2>
+                  <ul className="mt-3 border-t border-line">
+                    {watches.data.map((w) => <WatchRow key={w.id} w={w} />)}
+                  </ul>
+                </section>
+              )}
               {!!conversations.data?.length && (
                 <section className="mt-10">
                   <div className="flex items-end justify-between">
@@ -297,6 +354,20 @@ export default function Agent() {
                     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={soft} className={cx('mb-4 border-l-2 py-1 pl-3.5', VERDICT_TEXT[m.verdict].alert ? 'border-accent' : 'border-fg')}>
                       <p className="headline text-[22px]">{VERDICT_TEXT[m.verdict].title}</p>
                       <p className="mt-1.5 text-[14px] leading-snug text-muted">{VERDICT_TEXT[m.verdict].body}</p>
+                    </motion.div>
+                  )}
+                  {m.watch && !m.streaming && (
+                    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={soft} className="mb-4 border border-fg p-3.5">
+                      <p className="label flex items-center gap-1.5"><span className="h-1.5 w-1.5 bg-accent" />Seguiment</p>
+                      {m.watch.state === 'on' || m.watch.state === 'on-silent' ? (
+                        <p className="mt-2 text-[15px] leading-snug">Seguiment actiu. Ho tornaré a buscar d’aquí a 3, 6, 9, 24 i 48 hores. {m.watch.state === 'on' ? 'T’enviaré un avís quan se sàpiga què era.' : 'Ho veuràs aquí, a l’Agent, quan se sàpiga què era.'}</p>
+                      ) : (
+                        <>
+                          <p className="mt-2 text-[15px] leading-snug">Encara no és notícia. Ho torno a buscar d’aquí a 3, 6, 9, 24 i 48 hores i t’aviso quan se sàpiga què era.</p>
+                          <button type="button" disabled={m.watch.state === 'saving'} onClick={() => follow(i)} className="mt-3 flex h-11 w-full items-center justify-center gap-2 bg-fg text-[15px] font-bold text-bg disabled:opacity-60">{m.watch.state === 'saving' ? 'Activant…' : 'Avisa’m quan se sàpiga'}</button>
+                          {m.watch.error && <p className="mt-2 text-[13px] text-accent">{m.watch.error}</p>}
+                        </>
+                      )}
                     </motion.div>
                   )}
                   {m.content && <div className={cx('text-[17px] leading-[1.45]', m.streaming && 'cursor')}><Rich text={m.content} onCite={(n) => setCited(cited?.msg === i && cited.n === n ? null : { msg: i, n })} /></div>}
