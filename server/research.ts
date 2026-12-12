@@ -2,22 +2,26 @@
 // i a la Viquipèdia, es llegeix el text dels articles més propers i CatDecide descarta el que no ve al cas.
 import { env } from './db'
 import { chat, decide } from './aina'
-import { keywords, readArticle, resolveGoogleNews, searchIndexed, searchNews, searchWiki, type Found } from './search'
+import { keywords, readArticle, resolveGoogleNews, searchIndexed, searchNews, wikiArticle, type Found } from './search'
 
-export type Plan = { ca: string; es: string; names: string }
+export type Plan = { ca: string; es: string; names: string; entity: string; fact: string }
 
-/** ALIA converteix el missatge en tres cerques curtes: en català, en castellà i només amb els noms propis. */
+/** ALIA converteix el missatge en cerques: què diu el rumor (català, castellà, noms propis) i on és la dada correcta
+ *  (l'entitat principal, per mirar-la a la Viquipèdia, i la pregunta de fons). */
 export async function planQueries(text: string): Promise<Plan> {
-  const fallback = { ca: keywords(text, 6), es: keywords(text, 6), names: [...new Set(text.match(/\p{Lu}[\p{L}\d'’·-]{2,}/gu) ?? [])].slice(0, 4).join(' ') }
+  const names0 = [...new Set(text.match(/\p{Lu}[\p{L}\d'’·-]{2,}/gu) ?? [])].slice(0, 4).join(' ')
+  const fallback = { ca: keywords(text, 6), es: keywords(text, 6), names: names0, entity: names0, fact: keywords(text, 5) }
   const out = await chat([
-    { role: 'system', content: 'Converteixes un missatge en cerques de notícies. Respon només amb tres línies, sense res més:\nCA: cerca en català (de 2 a 6 paraules: qui, què i on)\nES: la mateixa cerca en castellà\nNOMS: només els noms propis i el concepte clau (de 2 a 4 paraules)\nSense verbs de relleno («és veritat», «he sentit»), sense cometes i sense signes de puntuació.' },
+    { role: 'system', content: 'Converteixes un missatge en cerques. Respon només amb cinc línies, sense res més:\nCA: cerca de notícies en català (de 2 a 6 paraules: qui, què i on)\nES: la mateixa cerca en castellà\nNOMS: només els noms propis i el concepte clau (de 2 a 4 paraules)\nENTITAT: el nom complet de la persona, organització o esdeveniment principal, tal com sortiria a una enciclopèdia\nDADA: la cerca que trobaria la dada correcta, sense la xifra o el fet que es vol comprovar (de 2 a 5 paraules)\nSense verbs de farciment («és veritat», «he sentit»), sense cometes i sense signes de puntuació.' },
     { role: 'user', content: 'Bones, saps si és veritat que el Barça fitxarà Haaland aquest estiu per 200 milions?' },
-    { role: 'assistant', content: 'CA: Barça fitxatge Haaland 200 milions\nES: Barça fichaje Haaland 200 millones\nNOMS: Barça Haaland' },
+    { role: 'assistant', content: 'CA: Barça fitxatge Haaland 200 milions\nES: Barça fichaje Haaland 200 millones\nNOMS: Barça Haaland\nENTITAT: Erling Haaland\nDADA: Haaland fitxatge Barça' },
+    { role: 'user', content: 'el papa té 45 anys?' },
+    { role: 'assistant', content: 'CA: papa edat 45 anys\nES: papa edad 45 años\nNOMS: papa edat\nENTITAT: Papa de Roma\nDADA: edat del papa' },
     { role: 'user', content: text.slice(0, 500) },
-  ], { model: env.models.alia, temperature: 0, maxTokens: 70 }).catch(() => '')
+  ], { model: env.models.alia, temperature: 0, maxTokens: 110 }).catch(() => '')
   const line = (k: string) => out.match(new RegExp(`^\\s*${k}:\\s*(.+)$`, 'mi'))?.[1]?.replace(/["«»“”.?¿!]/g, '').trim().slice(0, 80)
-  const ca = line('CA'), es = line('ES'), names = line('NOMS')
-  return { ca: ca && ca.split(' ').length >= 2 ? ca : fallback.ca, es: es && es.split(' ').length >= 2 ? es : fallback.es, names: names || fallback.names }
+  const ca = line('CA'), es = line('ES'), names = line('NOMS'), entity = line('ENTITAT'), fact = line('DADA')
+  return { ca: ca && ca.split(' ').length >= 2 ? ca : fallback.ca, es: es && es.split(' ').length >= 2 ? es : fallback.es, names: names || fallback.names, entity: entity || names || fallback.entity, fact: fact || ca || fallback.fact }
 }
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -30,24 +34,27 @@ export async function gather(plan: Plan, o: { recent?: boolean; wiki?: boolean }
   const lists = await Promise.all([
     searchIndexed(plan.ca, 5), searchNews(plan.ca + when, 'ca', 6), searchNews(plan.es + when, 'es', 6),
     distinct ? searchIndexed(plan.names, 4) : [], distinct ? searchNews(plan.names + when, 'ca', 5) : [], distinct ? searchNews(plan.names + when, 'es', 4) : [],
-    o.wiki === false ? [] : searchWiki(plan.names || plan.ca, 1),
+    // La dada correcta: l'article de la Viquipèdia de l'entitat i una cerca sense la xifra del rumor
+    o.wiki === false || !plan.entity ? [] : wikiArticle(plan.entity).then((w) => (w ? [w] : [])),
+    plan.fact && norm(plan.fact) !== norm(plan.ca) ? searchNews(plan.fact + when, 'ca', 4) : [],
   ])
-  const want = tokens(`${plan.ca} ${plan.es} ${plan.names}`)
+  const want = tokens(`${plan.ca} ${plan.es} ${plan.names} ${plan.fact}`)
   const seen = new Set<string>()
   const all = lists.flat().filter((f) => { const k = norm(f.title).slice(0, 70); if (seen.has(k)) return false; seen.add(k); return true })
   const score = (f: Found) => { let n = 0; for (const t of tokens(f.title)) if (want.has(t)) n++; return n + (f.kind === 'article' ? 0.5 : 0) }
-  return all.map((f) => ({ f, s: score(f) })).sort((a, b) => b.s - a.s).map((x) => x.f)
+  // La Viquipèdia de l'entitat sempre va primer: és d'on surten les dades de fons
+  return all.map((f) => ({ f, s: f.kind === 'wiki' ? 99 : score(f) })).sort((a, b) => b.s - a.s).map((x) => x.f)
 }
 
 /** CatDecide: el titular parla del tema de la consulta (encara que en digui una cosa diferent)? Es queda només amb els que sí.
  *  El tema són els noms propis de la cerca: mesurat amb titulars de resposta coneguda, és la formulació que millor separa. */
 export async function relevant(plan: Plan, found: Found[], max = 10): Promise<Found[]> {
-  const topic = plan.names.split(' ').length >= 2 ? plan.names : plan.ca
+  const topic = plan.names.split(' ').length >= 2 ? plan.names : plan.entity.split(' ').length >= 2 ? plan.entity : plan.ca
   const head = found.slice(0, max)
   const verdicts = await Promise.all(head.map((f) => f.kind === 'wiki' || f.kind === 'document' ? null
     : decide(`Tema: ${topic}\nTitular: ${f.title}`, 'El titular parla d\'aquest tema (encara que en digui una cosa diferent)?', ['Sí, parla del tema', 'No, parla d\'una altra cosa'])))
   // La Viquipèdia només serveix de context si l'article és d'algun dels noms de la consulta
-  const want = tokens(`${plan.names} ${plan.ca}`)
+  const want = tokens(`${plan.names} ${plan.ca} ${plan.entity}`)
   const wikiFits = (f: Found) => [...tokens(f.title)].some((t) => want.has(t))
   return head.filter((f, i) => f.kind === 'document' || (f.kind === 'wiki' ? wikiFits(f) : verdicts[i]?.choice.startsWith('Sí') === true && verdicts[i]!.p >= 0.65))
 }

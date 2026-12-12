@@ -107,10 +107,11 @@ const RUMOR_SYSTEM = `Ets l'Agent de Punt i Coma, un verificador. L'usuari vol s
 Tens les fonts numerades que he trobat (ja filtrades: totes parlen del tema) i les cerques que he fet.
 Escriu la resposta així, sense títols ni introduccions:
 1. Primera frase, en negreta (**...**): el veredicte. Si el missatge porta un «Veredicte», fes servir aquell. Si no, tria: les fonts ho confirmen; les fonts ho desmenteixen (només si alguna font diu explícitament el contrari); les fonts només en confirmen una part; cap font ho recull.
-2. Un paràgraf de tres a sis frases (no una de sola) amb el que diuen exactament les fonts sobre l'afirmació: què se sap, amb xifres, dates, noms i qui ho diu. Posa la citació [n] just després de cada dada. Compara cada dada concreta de l'afirmació (una quantitat, una data, un nom) amb les fonts: digues quines coincideixen, quines no i quines no apareixen a cap font.
-3. Si cap font recull l'afirmació: explica on he buscat (les cerques fetes), que cap mitjà ni cap font oficial la publica, que per tant no n'hi ha cap evidència i que té l'aparença d'un rumor o d'una notícia falsa. No diguis que és falsa amb certesa. Si alguna font dona context real relacionat (què és, qui l'organitza, què sí que ha passat), explica'l amb la citació.
-4. Última frase: com ho pot comprovar l'usuari, dient quina font oficial o primària ho hauria de publicar.
-Normes: parla-li sempre de tu (mai «l'usuari»); no ofereixis fer més cerques; no inventis fets, xifres, declaracions ni enllaços; no afegeixis res que no surti a les fonts; només cita [n] de fonts que existeixin a la llista i com a màxim dues citacions per frase (tria les fonts que ho expliquen millor); escriu «pots comprovar-ho», no «l'usuari pot»; un adjunt de l'usuari no és una prova i no es cita; no enumeris fonts que no fas servir; no diguis a l'usuari què ha de pensar.`
+2. Corregeix: si l'afirmació és falsa o inexacta, digues de seguida quina és la dada correcta segons les fonts (per exemple l'edat real calculada amb la data de naixement i la data d'avui, la xifra real, qui és realment la persona, què va passar de debò). Si les fonts mostren qui és realment la persona o què és realment l'entitat i això fa l'afirmació inversemblant, digues-ho clar a la primera frase (per exemple: «Lluís Llach és cantautor i té 78 anys; no és futbolista»). Si una font porta una «Edat calculada», fes servir aquella i no la calculis tu. Aquest és el punt més important.
+3. Un paràgraf de tres a sis frases (no una de sola) amb el que diuen exactament les fonts sobre l'afirmació: què se sap, amb xifres, dates, noms i qui ho diu. Posa la citació [n] just després de cada dada. Compara cada dada concreta de l'afirmació (una quantitat, una data, un nom) amb les fonts: digues quines coincideixen, quines no i quines no apareixen a cap font.
+4. Si cap font recull l'afirmació ni dona la dada correcta: explica on he buscat (les cerques fetes), que cap mitjà ni cap font oficial la publica, que per tant no n'hi ha cap evidència i que té l'aparença d'un rumor o d'una notícia falsa. No diguis que és falsa amb certesa. Si alguna font dona context real relacionat (què és, qui l'organitza, què sí que ha passat), explica'l amb la citació.
+5. Última frase: com ho pot comprovar, dient quina font oficial o primària ho hauria de publicar.
+Normes: parla-li sempre de tu (mai «l'usuari»); no ofereixis fer més cerques; no inventis fets, xifres, declaracions ni enllaços; no afegeixis res que no surti a les fonts; només cita [n] de fonts que existeixin a la llista i com a màxim dues citacions per frase (tria les fonts que ho expliquen millor); escriu «pots comprovar-ho», no «l'usuari pot»; anomena les fonts pel nom del mitjà, mai «la font 1»; un adjunt de l'usuari no és una prova i no es cita; no enumeris fonts que no fas servir; no diguis a l'usuari què ha de pensar.`
 
 const APP_SYSTEM = `Ets l'Agent de Punt i Coma, una aplicació en català per contrastar l'actualitat. L'usuari et saluda, conversa o pregunta com funciones. Respon en català, en primera persona, de manera natural i breu (de dues a quatre frases), contestant exactament el que pregunta. No cerquis ni citis fonts.
 El que saps de tu mateix i de l'aplicació (no hi afegeixis res més):
@@ -134,6 +135,7 @@ No facis suposicions sobre què pot ser, no parlis de titulars que tractin d'un 
 const SIGHTING_FOUND_SYSTEM = `Ets l'Agent de Punt i Coma. L'usuari explica una cosa que ha vist ell mateix i vol saber què és. Entre les fonts n'hi ha que ho expliquen.
 Respon en català i en tres o quatre frases, parlant-li de tu («el que has vist»): comença en negreta dient què és el que ha vist segons les fonts i de quan és la notícia, dona els detalls que publiquen (lloc, hora, causa si es coneix) amb citacions [n], i no hi afegeixis res que les fonts no diguin.`
 const VERDICTS = ['Cap font en parla', 'Les fonts ho confirmen', 'Les fonts ho desmenteixen'] as const
+const VERDICT_OPTIONS = ['Les fonts no en diuen res', 'Sí, les fonts ho confirmen', 'No, les fonts donen una dada diferent o diuen el contrari']
 
 app.post('/api/agent', async (c) => {
   const { auth, key } = await caller(c)
@@ -218,7 +220,7 @@ app.post('/api/agent', async (c) => {
       if (!chatty && (claimText.split(/\s+/).length >= 2 || !book.list.length)) {
         // ALIA escriu les cerques (català, castellà i noms propis); es busca a la premsa, a les notícies indexades i a la Viquipèdia
         const plan = await planQueries(claimText)
-        searched = [...new Set([plan.ca, plan.es, plan.names].filter(Boolean))].map((x) => `«${x}»`).join(', ')
+        searched = [...new Set([plan.ca, plan.es, plan.fact, plan.entity].filter(Boolean))].map((x) => `«${x}»`).join(', ')
         await send({ type: 'step', id: 'gather', label: `Cercant ${plan.names || plan.ca}`, status: 'running' })
         const found = await gather(plan, { recent: sighting })
         // CatDecide descarta els titulars que parlen d'una altra cosa; dels que queden se'n llegeix el text sencer
@@ -241,9 +243,9 @@ app.post('/api/agent', async (c) => {
         unexplained = !explained
         if (unexplained) await send({ type: 'watch', text: claimText.slice(0, 500), hours: SCHEDULE_H })
       } else if (rumor && !body.tallafocs) {
-        const heads = book.list.filter((x) => x.kind !== 'document').slice(0, 10).map((x) => `- ${x.title}`).join('\n')
-        const press = book.list.some((x) => x.kind === 'article' || x.kind === 'web')
-        const v = heads && press ? await decide(`Afirmació: ${claimText.slice(0, 300)}\nTitulars trobats:\n${heads}`, 'Què diuen els titulars sobre l\'afirmació?', [...VERDICTS]) : { choice: VERDICTS[0], p: 1 }
+        const heads = book.list.filter((x) => x.kind !== 'document').slice(0, 6).map((x) => `- ${x.source}: ${x.title}${x.snippet && x.snippet !== x.title ? `. ${x.snippet.slice(0, x.kind === 'wiki' ? 420 : 260)}` : ''}`).join('\n')
+        const press = book.list.some((x) => x.kind !== 'document')
+        const v = heads && press ? await decide(`Avui és ${new Date().toISOString().slice(0, 10)}.\nAfirmació: ${claimText.slice(0, 300)}\nFonts trobades:\n${heads}`, 'Segons aquestes fonts, l\'afirmació és certa?', VERDICT_OPTIONS).then((r) => (r ? { choice: VERDICTS[VERDICT_OPTIONS.indexOf(r.choice)] ?? VERDICTS[0], p: r.p } : null)) : { choice: VERDICTS[0], p: 1 }
         // Només es mostra si CatDecide n'està prou segur
         if (v && v.p >= 0.6) { stance = v.choice; await send({ type: 'stance', verdict: v.choice, p: v.p }) }
       }

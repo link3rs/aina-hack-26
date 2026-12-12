@@ -43,6 +43,39 @@ export async function searchWiki(query: string, limit = 2): Promise<Found[]> {
   } catch { return [] }
 }
 
+const MONTHS = ['gener|enero', 'febrer|febrero', 'març|marzo', 'abril', 'maig|mayo', 'juny|junio', 'juliol|julio', 'agost|agosto', 'setembre|septiembre', 'octubre', 'novembre|noviembre', 'desembre|diciembre']
+/** Si la introducció dona una data de naixement (i cap de defunció), hi afegeix l'edat d'avui ja calculada: els models s'equivoquen restant. */
+function withAge(extract: string): string {
+  const head = extract.slice(0, 260)
+  const paren = head.match(/\(([^()]{6,120})\)/)?.[1]
+  if (!paren) return extract
+  const dates = [...paren.matchAll(new RegExp(`(\\d{1,2})\\s+(?:de\\s+|d')?(${MONTHS.join('|')})\\s+(?:de\\s+|del\\s+)?(\\d{4})`, 'gi'))]
+  if (dates.length !== 1 || /[–—-]\s*\D*\d{4}\s*$/.test(paren.slice(dates[0].index! + dates[0][0].length))) return extract
+  const [, d, m, y] = dates[0]
+  const month = MONTHS.findIndex((x) => x.split('|').includes(m.toLowerCase()))
+  const now = new Date()
+  let age = now.getFullYear() - Number(y)
+  if (now.getMonth() < month || (now.getMonth() === month && now.getDate() < Number(d))) age--
+  if (!(age > 0 && age < 120)) return extract
+  const at = extract.indexOf(')') + 1
+  return `${extract.slice(0, at)} [Edat calculada avui, ${now.toISOString().slice(0, 10)}: ${age} anys]${extract.slice(at)}`
+}
+
+/** L'article de la Viquipèdia d'una persona, entitat o esdeveniment, amb el text de la introducció (dades de fons: qui és, dates, xifres). */
+export async function wikiArticle(entity: string): Promise<Found | null> {
+  for (const lang of ['ca', 'es'] as const) {
+    try {
+      const res = await get(`https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=1&gsrsearch=${encodeURIComponent(entity)}&prop=extracts&exintro=1&explaintext=1&redirects=1&format=json&utf8=1`)
+      if (!res.ok) continue
+      const pages = ((await res.json()) as { query?: { pages?: Record<string, { title: string; extract?: string }> } }).query?.pages
+      const page = pages ? Object.values(pages)[0] : null
+      if (page?.extract && page.extract.length > 120) page.extract = withAge(page.extract)
+      if (page?.extract && page.extract.length > 120) return { url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(page.title.replace(/ /g, '_'))}`, title: page.title, source: 'Viquipèdia', snippet: page.extract.replace(/\s+/g, ' ').slice(0, 2000), kind: 'wiki' }
+    } catch { /* es prova l'altra llengua */ }
+  }
+  return null
+}
+
 /** Notícies ja indexades i contrastades per Punt i Coma. */
 export async function searchIndexed(query: string, limit = 5): Promise<Found[]> {
   try {
