@@ -4,7 +4,7 @@
 import { XMLParser } from 'fast-xml-parser'
 import { db } from './db'
 import { ainaReady } from './aina'
-import { decodeEntities, detectLanguage, enrichEvents, fillImages, hydrateEvents, locateEvents, markPositives, norm, pool, refineLocations, runIngestion, UA } from './ingest'
+import { decodeEntities, detectLanguage, enrichEvents, fillImages, hydrateEvents, locateEvents, markPositives, norm, pool, refineLocations, rescueEvents, runIngestion, UA } from './ingest'
 import { enqueuePending, verifyCycle } from './queue'
 
 const arg = (name: string, def: number) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? Number(process.argv[i + 1]) : def }
@@ -74,6 +74,18 @@ const before = await count((q) => q)
 console.log(`[backfill] ${DAYS} dies · ${CONCURRENCY} en paral·lel · ${before} notícies publicades abans`)
 
 if (!flag('no-discover')) { const t = Date.now(); await discover(); console.log(`[backfill] descobriment en ${secs(t)}`) }
+
+// Tercera font per a les notícies amb dues fonts independents
+if (flag('rescue')) {
+  const t = Date.now(); const tot = { checked: 0, added: 0, ready: 0 }
+  for (let i = 0; i < 200; i++) {
+    const r = await rescueEvents(24, 3)
+    tot.checked += r.checked; tot.added += r.added; tot.ready += r.ready
+    if (!r.checked) break
+    console.log(`[backfill] rescat: ${tot.checked} revisades · ${tot.added} fonts afegides · ${tot.ready} arriben a tres fonts`)
+  }
+  console.log(`[backfill] rescat en ${secs(t)}`)
+}
 
 // Agrupació per finestres de 3 dies que avancen d'un en un, de la més antiga a la més nova.
 {

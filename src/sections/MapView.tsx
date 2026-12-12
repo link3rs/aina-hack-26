@@ -88,7 +88,7 @@ export default function MapView() {
   const [events, setEvents] = useState<FeedEvent[]>([])
   const [picked, setPicked] = useState<FeedEvent[]>([])
   const [inView, setInView] = useState(0)
-  const [hours, setHours] = useState(72)
+  const [hours, setHours] = useState(168)
   const [cat, setCat] = useState('')
   const [query, setQuery] = useState('')
   const [searching, setSearching] = useState(false)

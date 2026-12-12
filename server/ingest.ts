@@ -2,7 +2,7 @@ import { XMLParser } from 'fast-xml-parser'
 import { db, env } from './db'
 import { ainaReady, chatJson, decide, translate } from './aina'
 import { AGENCIES, CATEGORY_KEYWORDS, EXTRA_FEEDS, PLACES, SOURCES, type Place } from './catalog'
-import { pageImage, readArticle, resolveGoogleNews } from './search'
+import { keywords, pageImage, readArticle, resolveGoogleNews, searchPress } from './search'
 
 const FOREIGN_PER_CYCLE = Number(process.env.FOREIGN_PER_CYCLE ?? 24)
 export const UA = 'Mozilla/5.0 (compatible; PuntIComaBot/0.1; +https://veu.link3rs.com)'
@@ -208,7 +208,7 @@ export function cluster(arts: Art[], avgMin = COMPACT_AVG): number[][] {
 }
 
 const SAME = 'Mateix fet', OTHER = 'Fets diferents'
-const sameFact = (a: string, b: string) => decide(`Titular A: ${a}\nTitular B: ${b}`, 'Els dos titulars expliquen el mateix fet concret (mateixos protagonistes, mateix lloc i mateix moment)?', [SAME, OTHER])
+export const sameFact = (a: string, b: string) => decide(`Titular A: ${a}\nTitular B: ${b}`, 'Els dos titulars expliquen el mateix fet concret (mateixos protagonistes, mateix lloc i mateix moment)?', [SAME, OTHER])
 
 /** CatDecide confirma quins articles d'una notícia parlen del mateix fet que el seu titular de referència.
  *  Un article només es descarta si el model diu «fets diferents» amb molta seguretat i dues vegades:
@@ -235,7 +235,7 @@ const GROUP_CHECK = process.env.GROUP_CHECK !== 'off'
 const MAX_GROUP_CHECKS = Number(process.env.MAX_GROUP_CHECKS ?? 14)
 
 // ───────────────────────── Pipeline
-export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number; translated?: number; rejected?: number; positives?: number }
+export type IngestStats = { feeds_ok: number; feeds_error: number; articles_new: number; events_new: number; events_updated: number; events_published: number; enriched: number; located?: number; images?: number; hydrated?: number; refined?: number; translated?: number; rejected?: number; positives?: number; rescued?: number }
 
 export async function fetchFeed(url: string): Promise<Parsed[]> {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*' }, signal: AbortSignal.timeout(15000) })
@@ -374,7 +374,7 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
       freshBy.set(eventId, new Set([...(freshBy.get(eventId) ?? []), ...fresh.map((m) => m.id)]))
     }
     // Notícies pendents amb prou fonts que encara esperen la confirmació d'ALIA
-    const { data: waiting } = await c.from('events').select('id').eq('status', 'pending').gte('independent_sources', MIN_INDEPENDENT).is('grouping_checked_at', null).order('last_updated_at', { ascending: false }).limit(30)
+    const { data: waiting } = await c.from('events').select('id').eq('status', 'pending').gte('independent_sources', MIN_INDEPENDENT).is('grouping_checked_at', null).order('last_updated_at', { ascending: false }).limit(Number(process.env.WAITING_LIMIT ?? 30))
     if (GROUP_CHECK) for (const w of waiting ?? []) touched.add(w.id as string)
     let checks = 0
 
@@ -436,6 +436,9 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
       }
     }
 
+    // 9b. Tercera font per a les notícies que s'han quedat amb dues (es publicaran al cicle següent, un cop confirmades)
+    if (o.enrich !== false) stats.rescued = (await rescueEvents(Number(process.env.RESCUE_PER_CYCLE ?? 6))).added
+
     // 10. Titulars i resums (només amb models AINA; sense clau, queden pendents)
     if (o.enrich !== false) stats.enriched = await enrichEvents(14)
 
@@ -443,7 +446,7 @@ export async function runIngestion(o: IngestOptions = {}): Promise<IngestStats> 
     if (o.enrich !== false) stats.located = await locateEvents(16)
 
     // 12. Fotos: si el feed no en portava, es llegeix la imatge principal de la pàgina de l'article
-    if (o.enrich !== false) { stats.hydrated = await hydrateEvents(8, 2); stats.images = await fillImages(12); stats.refined = await refineLocations(6); stats.positives = await markPositives(12) }
+    if (o.enrich !== false) { stats.hydrated = await hydrateEvents(8, 2); stats.images = await fillImages(12); stats.refined = await refineLocations(8); stats.positives = await markPositives(12) }
 
     await c.from('ingestion_jobs').update({ status: 'ok', stats, finished_at: new Date().toISOString() }).eq('id', job?.id)
     return stats
@@ -584,7 +587,7 @@ export async function enrichEvents(limit: number, concurrency = PIPELINE_CONCURR
 }
 
 // ───────────────────────── Ubicació precisa (decisió del model + geocodificació convencional)
-type Geo = { lat: number; lng: number; country: string }
+type Geo = { lat: number; lng: number; country: string; name: string; kind: string }
 const geoCache = new Map<string, Promise<Geo | null>>()
 let geoChain: Promise<unknown> = Promise.resolve()
 /** Nominatim admet 1 petició/s: les crides es fan en cua encara que el pipeline vagi en paral·lel, i es reaprofiten. */
@@ -597,9 +600,9 @@ function geocode(q: string): Promise<Geo | null> {
     try {
       const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&q=${encodeURIComponent(q)}`, { headers: { 'user-agent': UA, 'accept-language': 'ca' }, signal: AbortSignal.timeout(10_000) })
       if (!r.ok) return null
-      const [hit] = (await r.json()) as { lat: string; lon: string; address?: { country_code?: string } }[]
+      const [hit] = (await r.json()) as { lat: string; lon: string; name?: string; display_name?: string; category?: string; type?: string; addresstype?: string; address?: { country_code?: string } }[]
       if (!hit) return null
-      return { lat: Number(hit.lat), lng: Number(hit.lon), country: (hit.address?.country_code ?? 'es').toUpperCase() }
+      return { lat: Number(hit.lat), lng: Number(hit.lon), country: (hit.address?.country_code ?? 'es').toUpperCase(), name: `${hit.name ?? ''} ${hit.display_name ?? ''}`, kind: `${hit.category ?? ''}:${hit.addresstype ?? hit.type ?? ''}` }
     } catch { return null }
   })
   geoChain = run
@@ -613,38 +616,126 @@ const km = (a: Geo, b: Geo) => {
 }
 const AMBITS = ['exacta', 'municipi', 'comarca', 'regio', 'pais'] as const
 
-/** Segona cerca per a les notícies que han quedat situades només al municipi: ALIA rellegeix el text complet
- *  dels articles i tria el lloc concret (o la seu de l'organisme protagonista). Nominatim en dona les coordenades. */
+const AREA = /^(boundary|place):(city|town|village|municipality|county|state|country|province|region|administrative|suburb|hamlet|island|archipelago|continent)?/
+const GENERIC = new Set('ajuntament palau seu centre edifici oficina oficines plaça placa carrer avinguda estacio hospital jutjat jutjats estadi museu teatre escola institut universitat parc port aeroport mercat casa consell govern ministeri sant santa barcelona madrid catalunya espanya'.split(' '))
+const sig = (t: string) => new Set(norm(t).split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !GENERIC.has(w)))
+
+/** Punt exacte per a les notícies que encara no en tenen (situades al municipi, a la regió o enlloc): ALIA rellegeix
+ *  el text complet i proposa fins a tres llocs concrets (el que diuen les fonts o la seu de l'entitat protagonista).
+ *  Nominatim en dona les coordenades; només s'accepta un lloc amb nom propi que coincideixi amb el que es buscava. */
 export async function refineLocations(limit: number, concurrency = PIPELINE_CONCURRENCY): Promise<number> {
   if (!ainaReady()) return 0
   const c = await db()
-  const { data: events } = await c.from('events').select('id,title,summary,locations!inner(name,precision,country,geom)')
-    .eq('status', 'published').is('location_refined_at', null).eq('locations.precision', 'municipi').order('last_updated_at', { ascending: false }).limit(limit)
+  const { data: events } = await c.from('events').select('id,title,summary,locations(name,precision)')
+    .eq('status', 'published').is('location_refined_at', null).not('location_model', 'is', null).order('last_updated_at', { ascending: false }).limit(limit)
   let done = 0
   await pool(events ?? [], concurrency, async (ev) => {
     try {
-      const municipi = (ev.locations as unknown as { name: string }).name
+      const now = { location_refined_at: new Date().toISOString() }
+      const cur = ev.locations as unknown as { name: string; precision: string } | null
+      if (cur?.precision === 'exacta') { await c.from('events').update(now).eq('id', ev.id); return }
       const { data: links } = await c.from('event_articles').select('articles(title,description,content)').eq('event_id', ev.id)
       const arts = (links ?? []).map((l) => l.articles as unknown as { title: string; description: string | null; content: string | null })
         .sort((a, b) => (b.content?.length ?? 0) - (a.content?.length ?? 0)).slice(0, 4)
       const corpus = arts.map((a, i) => `[${i + 1}] ${a.title}. ${(a.content || a.description || '').slice(0, 1400)}`).join('\n')
-      const out = await chatJson<{ lloc?: string | null; tipus?: string }>([
-        { role: 'system', content: 'Ets un documentalista que geolocalitza notícies amb precisió. Tries llocs reals i coneguts; no inventes adreces ni números de carrer.' },
-        { role: 'user', content: `Notícia: ${ev.title}\n${ev.summary ?? ''}\n\nFonts:\n${corpus}\n\nAquesta notícia passa a ${municipi}. Indica el punt concret de ${municipi} on passa o que hi està més directament lligat, per aquest ordre de preferència:\n1. El lloc que diuen les fonts (edifici, equipament, recinte, carrer, plaça, barri).\n2. Si no en diuen cap, la seu de la institució, empresa o entitat protagonista (per exemple: Parlament de Catalunya, Palau de la Generalitat, Ajuntament, Ciutat de la Justícia, un hospital, una universitat, un estadi, un teatre).\nRetorna NOMÉS un JSON: {"lloc": "nom oficial del lloc, sense el municipi, o null si no n'hi ha cap de raonable", "tipus": "esmentat|seu"}` },
-      ], { model: env.models.alia, maxTokens: 120 })
-      const lloc = out?.lloc?.trim()
-      const patch: Record<string, unknown> = { location_refined_at: new Date().toISOString() }
-      if (lloc && lloc.localeCompare(municipi, 'ca', { sensitivity: 'base' }) !== 0 && lloc.length < 90) {
-        const [base, exact] = [await geocode(municipi), await geocode(`${lloc}, ${municipi}`)]
-        if (base && exact && km(exact, base) < 25 && km(exact, base) > 0.05) {
-          const { data: loc } = await c.from('locations').upsert({ name: `${lloc}, ${municipi}`.slice(0, 140), country: exact.country, precision: 'exacta', region: municipi, geom: `SRID=4326;POINT(${exact.lng} ${exact.lat})` }, { onConflict: 'name,country' }).select('id').single()
-          if (loc?.id) { patch.location_id = loc.id; done++ }
-        }
+      const out = await chatJson<{ candidats?: { lloc?: string; municipi?: string; pais?: string; motiu?: string }[] }>([
+        { role: 'system', content: 'Ets un documentalista que geolocalitza notícies amb precisió. Tries llocs reals i coneguts, amb el seu nom oficial; no inventes adreces ni números de carrer.' },
+        { role: 'user', content: `Notícia: ${ev.title}\n${ev.summary ?? ''}\n\nFonts:\n${corpus}\n\nUbicació actual al mapa: ${cur ? `${cur.name} (massa general)` : 'cap'}.\n\nDigues fins a tres llocs concrets i reals on situar aquesta notícia en un mapa, del més adequat al menys:\n1. El lloc exacte on passa el fet, si les fonts el diuen (edifici, equipament, recinte, carrer, plaça, barri, port, estació, hospital, estadi, jutjat). Motiu: "fonts".\n2. Si no el diuen, la seu de la institució, empresa, club o entitat protagonista (el parlament o govern que pren la decisió, l'ajuntament del municipi, el tribunal que dicta la sentència, l'estadi de l'equip local, la seu de l'empresa o de l'organisme). Motiu: "seu".\n3. Si tampoc, l'equipament més directament lligat al tema dins del municipi. Motiu: "seu".\nCada lloc ha de tenir nom propi i ser fàcil de trobar en un mapa. No posis només el nom d'un municipi, d'una comarca o d'un país. Si la notícia és genèrica i no es pot lligar a cap lloc concret, retorna la llista buida.\nRetorna NOMÉS un JSON: {"candidats": [{"lloc": "nom oficial del lloc", "municipi": "municipi on és", "pais": "país", "motiu": "fonts | seu"}]}` },
+      ], { model: env.models.alia, maxTokens: 260 })
+      const patch: Record<string, unknown> = { ...now }
+      for (const cand of (out?.candidats ?? []).slice(0, 3)) {
+        const lloc = cand.lloc?.trim(), municipi = cand.municipi?.trim()
+        if (!lloc || !municipi || lloc.length > 90 || !sig(lloc).size && lloc.split(' ').length < 2) continue
+        if (lloc.localeCompare(municipi, 'ca', { sensitivity: 'base' }) === 0) continue
+        const exact = await geocode(`${lloc}, ${municipi}`)
+        if (!exact || AREA.test(exact.kind)) continue
+        // El resultat ha de ser el lloc que es buscava (no un homònim ni un carrer qualsevol) i caure dins del municipi
+        const want = sig(lloc), got = sig(exact.name)
+        if (want.size && ![...want].some((w) => got.has(w))) continue
+        const base = await geocode(cand.pais ? `${municipi}, ${cand.pais}` : municipi)
+        if (!base || km(exact, base) > 30) continue
+        const { data: loc } = await c.from('locations').upsert({ name: `${lloc}, ${municipi}`.slice(0, 140), country: exact.country, precision: 'exacta', region: municipi, geom: `SRID=4326;POINT(${exact.lng} ${exact.lat})` }, { onConflict: 'name,country' }).select('id').single()
+        if (loc?.id) { patch.location_id = loc.id; patch.location_model = `${env.models.alia}${cand.motiu === 'seu' ? ' · seu' : ''}`; done++; break }
       }
+      if (process.env.DEBUG_LOCATE) console.log('[refine]', ev.title.slice(0, 60), '→', patch.location_id ? 'exacta' : 'igual', JSON.stringify(out?.candidats ?? null).slice(0, 220))
       await c.from('events').update(patch).eq('id', ev.id)
     } catch (e) { console.error('[refine]', (e as Error).message) }
   })
   return done
+}
+
+/** Tercera font: per a les notícies que s'han quedat amb dues fonts independents, es busca a tota la premsa si algun
+ *  altre mitjà ha explicat el mateix fet. CatDecide ho confirma titular per titular; la publicació segueix el camí de sempre. */
+const AGGREGATORS = /(^|\.)(msn\.com|yahoo\.com|yahoo\.es|news\.google\.com|flipboard\.com|headtopics\.com|newsbreak\.com)$/
+export async function rescueEvents(limit: number, concurrency = 3): Promise<{ checked: number; added: number; ready: number }> {
+  const r = { checked: 0, added: 0, ready: 0 }
+  if (!ainaReady()) return r
+  const c = await db()
+  const { data: events } = await c.from('events').select('id,title,first_seen_at,last_updated_at')
+    .eq('status', 'pending').eq('independent_sources', 2).is('rescue_checked_at', null)
+    .gte('last_updated_at', new Date(Date.now() - 5 * 86_400_000).toISOString()).order('last_updated_at', { ascending: false }).limit(limit)
+  const { data: sources } = await c.from('sources').select('id,name,domain,owner_group')
+  const byDomain = new Map((sources ?? []).map((s) => [s.domain as string, s]))
+  const byId = new Map((sources ?? []).map((s) => [s.id as string, s]))
+  const stem = (t: string) => new Set(norm(t).split(/[^a-z0-9]+/).filter((w) => w.length > 3).map((w) => w.slice(0, 5)))
+  await pool(events ?? [], concurrency, async (ev) => {
+    try {
+      r.checked++
+      const { data: links } = await c.from('event_articles').select('articles(id,title,source_id,origin_agency,published_at)').eq('event_id', ev.id)
+      const members = (links ?? []).map((l) => l.articles as unknown as { id: string; title: string; source_id: string; origin_agency: string | null; published_at: string }).filter(Boolean)
+      const keyOf = (m: { source_id: string; origin_agency: string | null }) => m.origin_agency ?? byId.get(m.source_id)?.owner_group ?? m.source_id
+      const keys = new Set(members.map(keyOf))
+      const titles = new Set(members.map((m) => norm(m.title).slice(0, 60)))
+      const want = stem(members.map((m) => m.title).join(' '))
+      const memberStems = members.map((m) => stem(m.title))
+      const from = Date.parse(ev.first_seen_at) - 2 * 86_400_000, to = Date.parse(ev.last_updated_at) + 2 * 86_400_000
+      const q = `${keywords(ev.title, 7)} when:7d`
+      // Segona consulta més curta: els noms propis i les primeres paraules clau (la frase sencera sovint no troba res)
+      const words = keywords(ev.title, 9).split(' ')
+      const names = words.filter((w, i) => i > 0 && /^\p{Lu}/u.test(w)).slice(0, 3)
+      const short = [...new Set([...names, ...words.filter((w) => !names.includes(w) && w.length > 4).slice(0, 4 - Math.min(names.length, 2))])].join(' ')
+      const lists = await Promise.all([searchPress(q, 'ca', 12), searchPress(q, 'es', 12), searchPress(`${short} when:7d`, 'ca', 12), searchPress(`${short} when:7d`, 'es', 12)])
+      const ca = [...lists[0], ...lists[2]], es = [...lists[1], ...lists[3]]
+      await new Promise((res) => setTimeout(res, 500))
+      const seen = new Set<string>()
+      const cands = [...ca.map((p) => ({ ...p, lang: 'ca' })), ...es.map((p) => ({ ...p, lang: 'es' }))].flatMap((p) => {
+        const t = p.published_at ? Date.parse(p.published_at) : NaN
+        const key = byDomain.get(p.domain)?.owner_group ?? p.domain
+        if (!p.domain || AGGREGATORS.test(p.domain) || keys.has(key) || seen.has(key) || !(t >= from && t <= to) || p.title.length < 25 || titles.has(norm(p.title).slice(0, 60))) return []
+        let shared = 0
+        const mine = stem(p.title)
+        for (const w of mine) if (want.has(w)) shared++
+        if (shared < 2) return []
+        // Un titular gairebé idèntic al d'una font que ja hi és acostuma a ser el mateix teletip: no compta com a font independent
+        if (memberStems.some((m) => { let both = 0; for (const w of mine) if (m.has(w)) both++; return both / (mine.size + m.size - both) >= 0.7 })) return []
+        seen.add(key)
+        return [{ ...p, key, shared }]
+      }).sort((a, b) => b.shared - a.shared).slice(0, 4)
+      if (process.env.DEBUG_RESCUE) console.log('[rescue]', ev.title.slice(0, 70), '· q:', short, '· resultats', ca.length + es.length, '· candidats', cands.map((x) => `${x.domain}(${x.shared})`).join(' '))
+      let confirmed = 0
+      for (const cand of cands) {
+        if (confirmed >= 2) break
+        const d = await sameFact(ev.title, cand.title)
+        if (process.env.DEBUG_RESCUE) console.log('   ', d?.choice, d?.p, '·', cand.title.slice(0, 90))
+        if (!d || d.choice !== SAME || d.p < (cand.shared >= 3 ? 0.55 : 0.75)) continue
+        let src = byDomain.get(cand.domain)
+        if (!src) {
+          const { data } = await c.from('sources').upsert({ name: cand.source.slice(0, 80), domain: cand.domain, feed_url: `https://${cand.domain}/`, owner_group: cand.source.slice(0, 80), language: cand.lang, scope: 'cerca', active: false }, { onConflict: 'domain' }).select('id,name,domain,owner_group').single()
+          if (!data) continue
+          src = data; byDomain.set(cand.domain, data); byId.set(data.id as string, data)
+        }
+        await c.from('articles').upsert([{ source_id: src.id, url: cand.url, title: cand.title.slice(0, 300), description: null, published_at: cand.published_at, language: detectLanguage(cand.title, cand.lang), tags: [] }], { onConflict: 'url', ignoreDuplicates: true })
+        const { data: art } = await c.from('articles').select('id').eq('url', cand.url).maybeSingle()
+        if (!art) continue
+        const { data: linked } = await c.from('event_articles').upsert([{ event_id: ev.id, article_id: art.id }], { onConflict: 'article_id', ignoreDuplicates: true }).select('article_id')
+        if (!linked?.length) continue
+        keys.add(cand.key); confirmed++; r.added++
+      }
+      await c.from('events').update({ rescue_checked_at: new Date().toISOString(), ...(confirmed ? { independent_sources: keys.size, article_count: members.length + confirmed } : {}) }).eq('id', ev.id)
+      if (keys.size >= MIN_INDEPENDENT) r.ready++
+    } catch (e) { console.error('[rescue]', (e as Error).message) }
+  })
+  return r
 }
 
 /** ALIA decideix on passa cada notícia (lloc concret si les fonts el diuen). Mai s'inventen coordenades:

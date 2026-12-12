@@ -14,20 +14,50 @@ export type Found = Omit<Source, 'n'>
 const get = (url: string, ms = 10000) => fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'ca,es;q=0.8,en;q=0.5' }, signal: AbortSignal.timeout(ms), redirect: 'follow' })
 
 /** Cerca de notícies recents a tota la premsa (RSS públic de Google News). */
-export async function searchNews(query: string, lang: 'ca' | 'es' = 'ca', limit = 6): Promise<Found[]> {
+export type Press = { url: string; title: string; source: string; domain: string; published_at?: string }
+/** Cerca de premsa (RSS públic de Google News) amb el nom i el domini del mitjà de cada resultat. */
+export async function searchPress(query: string, lang: 'ca' | 'es' = 'ca', limit = 6): Promise<Press[]> {
   try {
-    const res = await get(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=${lang}&gl=ES&ceid=ES:${lang}`)
-    if (!res.ok) { console.warn(`[search] Google News ${res.status} (${lang}) «${query.slice(0, 60)}»`); return [] }
+    let res: Response | null = null
+    for (let attempt = 0; attempt < 3; attempt++) {
+      res = await get(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=${lang}&gl=ES&ceid=ES:${lang}`)
+      if (res.status !== 429 && res.status < 500) break
+      await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)))
+    }
+    if (!res?.ok) { console.warn(`[search] Google News ${res?.status} (${lang}) «${query.slice(0, 60)}»`); return [] }
     const items = xml.parse(await res.text())?.rss?.channel?.item
-    if (!items) console.warn(`[search] Google News sense resultats (${lang}) «${query.slice(0, 60)}» → ${res.url.slice(0, 80)}`)
     const list = (Array.isArray(items) ? items : items ? [items] : []) as Record<string, unknown>[]
     return list.slice(0, limit).map((it) => {
       const src = it.source as Record<string, string> | string | undefined
-      const source = typeof src === 'object' ? src['#text'] : String(src ?? '')
+      const source = typeof src === 'object' ? String(src['#text'] ?? '') : String(src ?? '')
+      let domain = ''
+      try { domain = typeof src === 'object' && src['@_url'] ? new URL(src['@_url']).hostname.replace(/^www\./, '') : '' } catch { /* sense domini */ }
       const title = stripHtml(String(it.title ?? '')).replace(new RegExp(`\\s+-\\s+${source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), '')
-      return { url: String(it.link), title, source: source || 'Premsa', snippet: title, kind: 'web' as const, published_at: it.pubDate ? new Date(String(it.pubDate)).toISOString() : undefined }
+      return { url: String(it.link), title, source: source || 'Premsa', domain, published_at: it.pubDate ? new Date(String(it.pubDate)).toISOString() : undefined }
     })
   } catch (e) { console.warn(`[search] Google News error: ${String((e as Error).message).slice(0, 80)}`); return [] }
+}
+
+/** Cerca de notícies recents a tota la premsa. */
+export async function searchNews(query: string, lang: 'ca' | 'es' = 'ca', limit = 6): Promise<Found[]> {
+  return (await searchPress(query, lang, limit)).map((p) => ({ url: p.url, title: p.title, source: p.source, snippet: p.title, kind: 'web' as const, published_at: p.published_at }))
+}
+
+/** Cerca web general (sortida RSS pública de Bing): arriba a pàgines oficials que la premsa no recull. */
+export async function searchWeb(query: string, limit = 5): Promise<Found[]> {
+  try {
+    const res = await get(`https://www.bing.com/search?format=rss&setlang=ca&cc=ES&q=${encodeURIComponent(query)}`, 8000)
+    if (!res.ok) return []
+    const items = xml.parse(await res.text())?.rss?.channel?.item
+    const list = (Array.isArray(items) ? items : items ? [items] : []) as Record<string, unknown>[]
+    return list.slice(0, limit).flatMap((it) => {
+      const url = String(it.link ?? ''), title = stripHtml(String(it.title ?? '')), desc = stripHtml(String(it.description ?? ''))
+      let host = ''
+      try { host = new URL(url).hostname.replace(/^www\./, '') } catch { return [] }
+      if (!title || /bing\.com$/.test(host)) return []
+      return [{ url, title, source: host, snippet: desc ? `${title}. ${desc}` : title, kind: 'web' as const }]
+    })
+  } catch { return [] }
 }
 
 /** Context enciclopèdic (Viquipèdia en català). */
