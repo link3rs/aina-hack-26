@@ -106,7 +106,11 @@ function Auth() {
     } else if (mode === 'signup') {
       const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: location.origin } })
       if (error) fail(error.message)
-      else if (!data.session) setMsg({ ok: true, text: 'T’hem enviat un correu per verificar l’adreça. Obre l’enllaç per activar el compte.' })
+      else if (!data.session) {
+        // Els comptes s'aproven sense verificar el correu: s'entra directament
+        const r = await supabase.auth.signInWithPassword({ email, password })
+        if (r.error) fail(/invalid login/i.test(r.error.message) ? 'Ja hi ha un compte amb aquest correu. Inicia sessió o recupera la contrasenya.' : r.error.message)
+      }
     } else if (mode === 'reset') {
       const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: location.origin })
       error ? fail(error.message) : setMsg({ ok: true, text: 'Si el correu existeix, rebràs un enllaç per restablir la contrasenya.' })
