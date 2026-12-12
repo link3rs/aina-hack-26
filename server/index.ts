@@ -6,7 +6,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { readFile } from 'node:fs/promises'
 import { db, env, userDb, userFromToken } from './db'
 import { explains, SCHEDULE_H, watchQuery } from './watches'
-import { deepen, gather, planQueries, standalone, excerpt, relevant } from './research'
+import { contrast, deepen, gather, planQueries, standalone, excerpt, relevant } from './research'
 import { ainaReady, chatStream, decide, listModels, speak, transcribe, translate, type ChatMessage } from './aina'
 import { investigate, runEventTallafocs, type TfEvent } from './tallafocs'
 import { SourceBook, imageTone, extractUrls, fetchPage, keywords, describeImage, readImageText, visionReady, searchIndexed, searchNews, searchWiki, type Source } from './search'
@@ -239,6 +239,7 @@ app.post('/api/agent', async (c) => {
       await send({ type: 'step', id: 'gather', label: 'Fonts reunides', status: 'done', detail: `${book.list.length} fonts` })
       // CatDecide: què diuen les fonts sobre el rumor? (es mostra a part, abans de la resposta)
       let stance = ''
+      let said: string[] = []
       let unexplained = false
       if (sighting) {
         // Només compta la premsa de les últimes hores: algun titular explica el que ha vist?
@@ -250,11 +251,12 @@ app.post('/api/agent', async (c) => {
         unexplained = !explained
         if (unexplained) await send({ type: 'watch', text: claimText.slice(0, 500), hours: SCHEDULE_H })
       } else if (rumor && !body.tallafocs) {
-        const heads = book.list.filter((x) => x.kind !== 'document').slice(0, 6).map((x) => `- ${x.source}: ${x.title}${x.snippet && x.snippet !== x.title ? `. ${excerpt(x.snippet, claimText, x.kind === 'wiki' ? 420 : 320)}` : ''}`).join('\n')
-        const press = book.list.some((x) => x.kind !== 'document')
-        const v = heads && press ? await decide(`Avui és ${new Date().toISOString().slice(0, 10)}.\nAfirmació: ${claimText.slice(0, 300)}\nFonts trobades:\n${heads}`, 'Segons aquestes fonts, l\'afirmació és certa?', VERDICT_OPTIONS).then((r) => (r ? { choice: VERDICTS[VERDICT_OPTIONS.indexOf(r.choice)] ?? VERDICTS[0], p: r.p } : null)) : { choice: VERDICTS[0], p: 1 }
-        // Només es mostra si CatDecide n'està prou segur
-        if (v && v.p >= 0.6) stance = v.choice
+        const srcs = book.list.filter((x) => x.kind !== 'document').slice(0, 5).map((x) => ({ source: x.source, text: `${x.title}${x.snippet && x.snippet !== x.title ? `. ${excerpt(x.snippet, claimText, x.kind === 'wiki' ? 420 : 320)}` : ''}` }))
+        const ct = await contrast(claimText, srcs)
+        // Veredicte: el que diu la majoria de fonts que en parlen; si estan dividides no se'n mostra cap
+        const v = !ct ? null : ct.contradict > ct.confirm ? { choice: VERDICTS[2], p: ct.contradict / (ct.contradict + ct.confirm) } : ct.confirm > ct.contradict ? { choice: VERDICTS[1], p: ct.confirm / (ct.contradict + ct.confirm) } : ct.confirm ? null : { choice: VERDICTS[0], p: 1 }
+        said = ct?.says ?? []
+        if (v) stance = v.choice
         // Cap font en parla i la fitxa de l'entitat fa l'afirmació impossible (un cantautor que debuta de futbolista)
         const card = book.list.find((x) => x.kind === 'wiki')
         if (card && (!v || v.choice === VERDICTS[0])) {
@@ -285,7 +287,7 @@ app.post('/api/agent', async (c) => {
         const fmt = (x: Source) => `[${x.n}] ${x.source}${x.published_at ? ` (${x.published_at.slice(0, 10)})` : ''} — ${x.title}${x.snippet && x.snippet !== x.title ? `: ${x.kind === 'document' ? x.snippet.slice(0, 1800) : excerpt(x.snippet, claimText, 1300)}` : ''}`
         const system = chatty ? APP_SYSTEM : sighting ? (unexplained ? SIGHTING_SYSTEM : SIGHTING_FOUND_SYSTEM) : rumor ? RUMOR_SYSTEM : AGENT_SYSTEM
         const context = chatty ? subject
-          : `${subject}\n\nAvui és ${new Date().toISOString().slice(0, 10)}.${stance ? `\nVeredicte: ${stance === VERDICTS[0] ? 'cap font ho recull' : stance === UNLIKELY ? 'cap font ho recull i és inversemblant (digues-ho així a la primera frase i explica, amb les dades de la fitxa de la Viquipèdia, per què no encaixa amb qui és o què és; no facis frases òbvies ni iròniques)' : stance.toLowerCase()}.` : rumor && !sighting ? '\nSense veredicte previ: tria tu el veredicte de la llista segons el que diuen les fonts. Només «les fonts ho desmenteixen» si alguna diu explícitament el contrari (una temporada 2014/15 acaba el 2015); si cap parla de l\'afirmació, «cap font ho recull».' : ''}${searched ? `\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): ${searched}.` : ''}\n\nFonts que parlen del tema:\n${book.list.slice(0, 6).map(fmt).join('\n\n') || '(cap: cap resultat de la cerca parla d\'això. No escriguis cap citació ni cap número entre claudàtors.)'}`
+          : `${subject}\n\nAvui és ${new Date().toISOString().slice(0, 10)}.${stance ? `\nVeredicte: ${stance === VERDICTS[0] ? 'cap font ho recull' : stance === UNLIKELY ? 'cap font ho recull i és inversemblant (digues-ho així a la primera frase i explica, amb les dades de la fitxa de la Viquipèdia, per què no encaixa amb qui és o què és; no facis frases òbvies ni iròniques)' : stance.toLowerCase()}.` : rumor && !sighting ? '\nSense veredicte previ: tria tu el veredicte de la llista segons el que diuen les fonts. Només «les fonts ho desmenteixen» si alguna diu explícitament el contrari (una temporada 2014/15 acaba el 2015); si cap parla de l\'afirmació, «cap font ho recull».' : ''}${said.length ? `\nSobre l'afirmació, les fonts diuen: ${said.join(' · ')}.` : ''}${searched ? `\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): ${searched}.` : ''}\n\nFonts que parlen del tema:\n${book.list.slice(0, 6).map(fmt).join('\n\n') || '(cap: cap resultat de la cerca parla d\'això. No escriguis cap citació ni cap número entre claudàtors.)'}`
         // Un exemple de contrast ben fet: detalls concrets, una citació per dada i res inventat
         const checkShot: ChatMessage[] = [
           { role: 'user', content: `Diuen que l'Ajuntament de Vic tancarà el mercat del dissabte per sempre.\n\nAvui és 2026-03-02.\nVeredicte: les fonts ho desmenteixen.\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): «Vic tancament mercat dissabte», «Vic cierre mercado sábado», «Vic mercat».\n\nFonts que parlen del tema:\n[1] El 9 Nou (2026-02-27) — El mercat de Vic es trasllada tres mesos per les obres de la plaça Major: L'Ajuntament ha anunciat que les parades es mouran al passeig de la Generalitat del 14 de març al 13 de juny mentre es renova el paviment. El regidor de Comerç ha dit que «el mercat no es toca» i que tornarà a la plaça quan acabin les obres.\n\n[2] Nació Digital (2026-02-28) — Els paradistes de Vic demanen garanties: L'associació de paradistes reclama per escrit la data de retorn i una rebaixa de la taxa durant el trasllat. L'Ajuntament estudia la rebaixa.` },

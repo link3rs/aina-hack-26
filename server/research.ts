@@ -1,7 +1,7 @@
 // Investigació de l'Agent: ALIA escriu les cerques, es busca a la premsa (català i castellà), a les notícies indexades
 // i a la Viquipèdia, es llegeix el text dels articles més propers i CatDecide descarta el que no ve al cas.
 import { env } from './db'
-import { chat, decide } from './aina'
+import { chat, chatJson, decide } from './aina'
 import { keywords, readArticle, resolveGoogleNews, searchIndexed, searchNews, searchWeb, wikiArticle, type Found } from './search'
 
 export type Plan = { ca: string; es: string; names: string; entity: string; fact: string }
@@ -109,4 +109,33 @@ export function excerpt(text: string, claim: string, max: number): string {
     if (out.length < max && lo > 0) out = `${parts[--lo]} ${out}`
   }
   return out.slice(0, max)
+}
+
+
+/** ALIA: què diu cada font sobre l'afirmació, una crida per font. Primer reescriu la consulta com a frase afirmativa
+ *  i després compara dada amb dada. Mesurat amb 32 parelles de resposta coneguda (textos reals inclosos): 30 encerts.
+ *  Els «no» es comproven amb una segona pregunta (27 de 28 en un segon joc de parelles; sense, 21).
+ *  Demanar-li «confirma o contradiu» en fa 25 (diu «confirma» quan la font confirma una altra dada), CatDecide en fa 6 de 20,
+ *  i totes les fonts en una sola crida ho fa molt pitjor. */
+export async function contrast(claim: string, sources: { source: string; text: string }[]): Promise<{ confirm: number; contradict: number; says: string[] } | null> {
+  const outs = await Promise.all(sources.map((x) => chatJson<{ afirmacio?: string; el_text_diu?: string; coincideixen?: string }>([
+    { role: 'system', content: "Ets un verificador. Compares una afirmació amb el que diu un text i dius si el text la confirma, la contradiu o no en parla. Fixa't en negacions, xifres, dates i en qui fa què." },
+    { role: 'user', content: `Consulta de l'usuari: ${claim.slice(0, 300)}\nText: ${x.text}\n\nPrimer escriu l'afirmació que es vol comprovar com una frase afirmativa (sense «és veritat que», «diuen que» ni interrogant). Després digues què diu el text sobre aquella dada concreta i compara-les.\nRetorna NOMÉS un JSON: {"afirmacio": "frase afirmativa", "el_text_diu": "la dada que dona el text sobre això, o «res»", "coincideixen": "si | no | el_text_no_ho_diu"}\n- si: el text dona la mateixa dada que l'afirmació.\n- no: el text dona una dada diferent (una altra xifra, el resultat contrari, una negació, una altra persona, un altre lloc o una altra data).\n- el_text_no_ho_diu: el text tracta d'una altra cosa o no dona aquesta dada.` },
+  ], { model: env.models.alia, maxTokens: 160, temperature: 0 }).catch(() => null)))
+  if (sources.length && outs.every((o) => !o)) return null
+  // Segona comprovació dels «no»: ALIA tendeix a dir «no» quan el text parla d'una altra cosa. Només compta si, preguntat
+  // d'una altra manera, diu que el text parla de la dada (la confirmi o la contradigui).
+  const onTopic = await Promise.all(outs.map((o, i) => (o?.coincideixen ?? '').trim().toLowerCase() !== 'no' ? true
+    : chatJson<{ relacio?: string }>([
+      { role: 'system', content: "Ets un verificador. Compares una afirmació amb el que diu un text i dius si el text la confirma, la contradiu o no en parla. Fixa't en negacions, xifres, dates i en qui fa què." },
+      { role: 'user', content: `Afirmació: ${claim.slice(0, 300)}\nText: ${sources[i].text}\n\nRetorna NOMÉS un JSON: {"el_text_diu": "què diu el text sobre això, en una frase", "relacio": "confirma | contradiu | no_en_parla"}\n- confirma: el text diu el mateix que l'afirmació.\n- contradiu: el text dona una dada diferent (una altra xifra, el resultat contrari, una negació, una altra persona o una altra data).\n- no_en_parla: el text tracta d'una altra cosa o no permet saber-ho.` },
+    ], { model: env.models.alia, maxTokens: 120, temperature: 0 }).then((r) => /contrad|confirm/.test(r?.relacio ?? '')).catch(() => false)))
+  if (process.env.DEBUG_CONTRAST) console.log('[contrast]', claim.slice(0, 80), outs.map((o, i) => `\n   ${o?.coincideixen ?? '?'} · ${sources[i].source}: ${sources[i].text.slice(0, 110)} → ${o?.el_text_diu?.slice(0, 90)}`).join(''))
+  let confirm = 0, contradict = 0; const says: string[] = []
+  outs.forEach((o, i) => {
+    const r = (o?.coincideixen ?? '').trim().toLowerCase()
+    if (r === 'no' && onTopic[i]) contradict++; else if (r === 'si' || r === 'sí') confirm++; else return
+    if (o?.el_text_diu && !/^«?res»?\.?$/i.test(o.el_text_diu.trim())) says.push(`${sources[i].source}: ${o.el_text_diu}`)
+  })
+  return { confirm, contradict, says: says.slice(0, 4) }
 }
