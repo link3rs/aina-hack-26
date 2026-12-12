@@ -146,7 +146,7 @@ export default function Feed() {
   const sentinel = useRef<HTMLDivElement>(null)
 
   const events = useMemo(() => (feed.data?.pages.flat() ?? []).filter((e) => !hidden.has(e.id)), [feed.data, hidden])
-  const tabs: [string, string][] = [['tot', 'Tot'], ...(interests.length ? [['per-a-tu', 'Per a tu'] as [string, string]] : []), ...CATEGORIES, POSITIVES]
+  const tabs: [string, string][] = [['tot', 'Tot'], ...(interests.length ? [['per-a-tu', 'Per a tu'] as [string, string]] : []), POSITIVES, ...CATEGORIES]
   const heading = filter === 'tot' ? 'Notícies' : tabs.find(([slug]) => slug === filter)?.[1] ?? 'Notícies'
 
   // Scroll infinit
