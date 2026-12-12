@@ -270,7 +270,12 @@ app.post('/api/agent', async (c) => {
         const system = chatty ? APP_SYSTEM : sighting ? (unexplained ? SIGHTING_SYSTEM : SIGHTING_FOUND_SYSTEM) : rumor ? RUMOR_SYSTEM : AGENT_SYSTEM
         const context = chatty ? subject
           : `${subject}\n\nAvui és ${new Date().toISOString().slice(0, 10)}.${stance ? `\nVeredicte: ${stance === VERDICTS[0] ? 'cap font ho recull' : stance.toLowerCase()}.` : ''}${searched ? `\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): ${searched}.` : ''}\n\nFonts que parlen del tema:\n${book.list.slice(0, 6).map(fmt).join('\n\n') || '(cap: cap resultat de la cerca parla d\'això. No escriguis cap citació ni cap número entre claudàtors.)'}`
-        const shots: ChatMessage[] = !chatty ? [] : [
+        // Un exemple de contrast ben fet: detalls concrets, una citació per dada i res inventat
+        const checkShot: ChatMessage[] = [
+          { role: 'user', content: `Diuen que l'Ajuntament de Vic tancarà el mercat del dissabte per sempre.\n\nAvui és 2026-03-02.\nVeredicte: les fonts ho desmenteixen.\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): «Vic tancament mercat dissabte», «Vic cierre mercado sábado», «Vic mercat».\n\nFonts que parlen del tema:\n[1] El 9 Nou (2026-02-27) — El mercat de Vic es trasllada tres mesos per les obres de la plaça Major: L'Ajuntament ha anunciat que les parades es mouran al passeig de la Generalitat del 14 de març al 13 de juny mentre es renova el paviment. El regidor de Comerç ha dit que «el mercat no es toca» i que tornarà a la plaça quan acabin les obres.\n\n[2] Nació Digital (2026-02-28) — Els paradistes de Vic demanen garanties: L'associació de paradistes reclama per escrit la data de retorn i una rebaixa de la taxa durant el trasllat. L'Ajuntament estudia la rebaixa.` },
+          { role: 'assistant', content: `**Les fonts ho desmenteixen: el mercat no tanca, es trasllada temporalment.**\n\nL'Ajuntament de Vic ha anunciat que les parades es mouran al passeig de la Generalitat del 14 de març al 13 de juny, mentre es renova el paviment de la plaça Major [1]. El regidor de Comerç ha dit que «el mercat no es toca» i que tornarà a la plaça quan acabin les obres [1]. El que sí que hi ha és malestar: els paradistes reclamen per escrit la data de retorn i una rebaixa de la taxa, que l'Ajuntament estudia [2]. Cap font parla d'un tancament definitiu; la paraula «per sempre» no surt enlloc.\n\nPots comprovar-ho al web de l'Ajuntament de Vic, que és qui ha de publicar les dates del trasllat.` },
+        ]
+        const shots: ChatMessage[] = rumor && !sighting ? checkShot : !chatty ? [] : [
           { role: 'user', content: 'Això que dic amb el micro es grava?' },
           { role: 'assistant', content: 'Només mentre tens el micròfon actiu: el que dius es transcriu amb Whisper i el text apareix a la caixa perquè el revisis abans d\'enviar-lo. L\'àudio no es desa.' },
           { role: 'user', content: 'Hola! Què pots fer?' },
@@ -290,6 +295,8 @@ app.post('/api/agent', async (c) => {
           if (/(\[\d+\]\s*){9,}$/.test(content) || (!book.list.length && /\[\d+\]/.test(t))) break
         }
         content = content.replace(/(\s*\[\d+\]){9,}\s*$/, '').trim()
+        // Com a màxim dues citacions seguides, i cap línia que sigui només citacions
+        content = content.replace(/((?:\s*\[\d+\]){2})(?:\s*\[\d+\])+/g, '$1').replace(/\n+(\s*\[\d+\]\s*)+(?=\n|$)/g, '').trim()
         if (!book.list.length) content = content.replace(/\s*\[\d+\]/g, '').trim()
       }
 
