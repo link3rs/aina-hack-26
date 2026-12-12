@@ -618,7 +618,50 @@ const AMBITS = ['exacta', 'municipi', 'comarca', 'regio', 'pais'] as const
 
 const AREA = /^(boundary|place):(city|town|village|municipality|county|state|country|province|region|administrative|suburb|hamlet|island|archipelago|continent)?/
 const GENERIC = new Set('ajuntament palau seu centre edifici oficina oficines plaça placa carrer avinguda estacio hospital jutjat jutjats estadi museu teatre escola institut universitat parc port aeroport mercat casa consell govern ministeri sant santa barcelona madrid catalunya espanya'.split(' '))
-const sig = (t: string) => new Set(norm(t).split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !GENERIC.has(w)))
+const sig = (t: string) => new Set(norm(t).split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !GENERIC.has(w)).map((w) => w.slice(0, 5)))
+let photonChain: Promise<unknown> = Promise.resolve()
+/** Photon (OpenStreetMap, cerca tolerant): troba equipaments que Nominatim no encerta amb el nom exacte. */
+function photon(q: string): Promise<Geo | null> {
+  const run = photonChain.then(async (): Promise<Geo | null> => {
+    await new Promise((r) => setTimeout(r, 350))
+    try {
+      const r = await fetch(`https://photon.komoot.io/api/?limit=1&q=${encodeURIComponent(q)}`, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(10_000) })
+      if (!r.ok) return null
+      const f = ((await r.json()) as { features?: { geometry: { coordinates: [number, number] }; properties: Record<string, string> }[] }).features?.[0]
+      if (!f) return null
+      const pr = f.properties
+      const area = ['city', 'county', 'state', 'country', 'district', 'locality', 'region'].includes(pr.type ?? '')
+      return { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], country: (pr.countrycode ?? 'ES').toUpperCase(), name: `${pr.name ?? ''} ${pr.street ?? ''}`, kind: area ? 'place:city' : `${pr.osm_key ?? ''}:${pr.osm_value ?? ''}` }
+    } catch { return null }
+  })
+  photonChain = run
+  return run
+}
+/** Coordenades d'un lloc conegut segons la Viquipèdia (monuments, seus d'institucions, estadis). */
+async function wikiGeo(q: string): Promise<Geo | null> {
+  for (const lang of ['ca', 'es', 'en']) {
+    try {
+      const r = await fetch(`https://${lang}.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=2&gsrsearch=${encodeURIComponent(q)}&prop=coordinates&origin=*`, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8000) })
+      if (!r.ok) continue
+      const pages = Object.values(((await r.json()) as { query?: { pages?: Record<string, { index: number; title: string; coordinates?: { lat: number; lon: number }[] }> } }).query?.pages ?? {}).sort((a, b) => a.index - b.index)
+      const hit = pages.find((x) => x.coordinates?.length)
+      if (hit) return { lat: hit.coordinates![0].lat, lng: hit.coordinates![0].lon, country: '', name: hit.title, kind: 'wiki:article' }
+    } catch { /* següent llengua */ }
+  }
+  return null
+}
+/** Busca un lloc concret amb tres eines; només el dona per bo si el nom coincideix amb el que es buscava i cau dins del municipi. */
+async function pinpoint(lloc: string, municipi: string, pais: string | undefined): Promise<Geo | null> {
+  const base = await geocode(pais ? `${municipi}, ${pais}` : municipi)
+  if (!base) return null
+  const want = sig(lloc)
+  const fits = (g: Geo | null) => !!g && !AREA.test(g.kind) && km(g, base) <= 30 && km(g, base) > 0.03 && (!want.size || [...want].some((w) => sig(g.name).has(w)))
+  for (const find of [() => geocode(`${lloc}, ${municipi}`), () => photon(`${lloc} ${municipi}`), () => wikiGeo(`${lloc} ${municipi}`)]) {
+    const g = await find()
+    if (fits(g)) return { ...g!, country: g!.country || base.country }
+  }
+  return null
+}
 
 /** Punt exacte per a les notícies que encara no en tenen (situades al municipi, a la regió o enlloc): ALIA rellegeix
  *  el text complet i proposa fins a tres llocs concrets (el que diuen les fonts o la seu de l'entitat protagonista).
@@ -640,20 +683,17 @@ export async function refineLocations(limit: number, concurrency = PIPELINE_CONC
       const corpus = arts.map((a, i) => `[${i + 1}] ${a.title}. ${(a.content || a.description || '').slice(0, 1400)}`).join('\n')
       const out = await chatJson<{ candidats?: { lloc?: string; municipi?: string; pais?: string; motiu?: string }[] }>([
         { role: 'system', content: 'Ets un documentalista que geolocalitza notícies amb precisió. Tries llocs reals i coneguts, amb el seu nom oficial; no inventes adreces ni números de carrer.' },
-        { role: 'user', content: `Notícia: ${ev.title}\n${ev.summary ?? ''}\n\nFonts:\n${corpus}\n\nUbicació actual al mapa: ${cur ? `${cur.name} (massa general)` : 'cap'}.\n\nDigues fins a tres llocs concrets i reals on situar aquesta notícia en un mapa, del més adequat al menys:\n1. El lloc exacte on passa el fet, si les fonts el diuen (edifici, equipament, recinte, carrer, plaça, barri, port, estació, hospital, estadi, jutjat). Motiu: "fonts".\n2. Si no el diuen, la seu de la institució, empresa, club o entitat protagonista (el parlament o govern que pren la decisió, l'ajuntament del municipi, el tribunal que dicta la sentència, l'estadi de l'equip local, la seu de l'empresa o de l'organisme). Motiu: "seu".\n3. Si tampoc, l'equipament més directament lligat al tema dins del municipi. Motiu: "seu".\nCada lloc ha de tenir nom propi i ser fàcil de trobar en un mapa. No posis només el nom d'un municipi, d'una comarca o d'un país. Si la notícia és genèrica i no es pot lligar a cap lloc concret, retorna la llista buida.\nRetorna NOMÉS un JSON: {"candidats": [{"lloc": "nom oficial del lloc", "municipi": "municipi on és", "pais": "país", "motiu": "fonts | seu"}]}` },
+        { role: 'user', content: `Notícia: ${ev.title}\n${ev.summary ?? ''}\n\nFonts:\n${corpus}\n\nUbicació actual al mapa: ${cur ? `${cur.name} (massa general)` : 'cap'}.\n\nDigues fins a tres llocs concrets i reals on situar aquesta notícia en un mapa, del més adequat al menys:\n1. El lloc exacte on passa el fet principal (no d'on ve algú ni on van passar fets anteriors), si les fonts el diuen (edifici, equipament, recinte, carrer, plaça, barri, port, estació, hospital, estadi, jutjat). Motiu: "fonts".\n2. Si no el diuen, la seu de la institució, empresa, club o entitat protagonista (el parlament o govern que pren la decisió, l'ajuntament del municipi, el tribunal que dicta la sentència, l'estadi de l'equip local, la seu de l'empresa o de l'organisme). Motiu: "seu".\n3. Si tampoc, l'equipament més directament lligat al tema dins del municipi. Motiu: "seu".\nCada lloc ha de tenir nom propi i ser fàcil de trobar en un mapa. No posis només el nom d'un municipi, d'una comarca o d'un país. Si la notícia és genèrica i no es pot lligar a cap lloc concret, retorna la llista buida.\nRetorna NOMÉS un JSON: {"candidats": [{"lloc": "nom oficial del lloc", "municipi": "municipi on és", "pais": "país", "motiu": "fonts | seu"}]}` },
       ], { model: env.models.alia, maxTokens: 260 })
       const patch: Record<string, unknown> = { ...now }
       for (const cand of (out?.candidats ?? []).slice(0, 3)) {
-        const lloc = cand.lloc?.trim(), municipi = cand.municipi?.trim()
-        if (!lloc || !municipi || lloc.length > 90 || !sig(lloc).size && lloc.split(' ').length < 2) continue
+        // Nom net: sense parèntesis ni el municipi o el país repetits al darrere
+        const municipi = cand.municipi?.replace(/\s*\(.*?\)/g, '').split(',')[0].trim()
+        const lloc = cand.lloc?.replace(/\s*\(.*?\)/g, '').split(',')[0].trim()
+        if (!lloc || !municipi || lloc.length > 90 || (!sig(lloc).size && lloc.split(' ').length < 2)) continue
         if (lloc.localeCompare(municipi, 'ca', { sensitivity: 'base' }) === 0) continue
-        const exact = await geocode(`${lloc}, ${municipi}`)
-        if (!exact || AREA.test(exact.kind)) continue
-        // El resultat ha de ser el lloc que es buscava (no un homònim ni un carrer qualsevol) i caure dins del municipi
-        const want = sig(lloc), got = sig(exact.name)
-        if (want.size && ![...want].some((w) => got.has(w))) continue
-        const base = await geocode(cand.pais ? `${municipi}, ${cand.pais}` : municipi)
-        if (!base || km(exact, base) > 30) continue
+        const exact = await pinpoint(lloc, municipi, cand.pais?.trim())
+        if (!exact) continue
         const { data: loc } = await c.from('locations').upsert({ name: `${lloc}, ${municipi}`.slice(0, 140), country: exact.country, precision: 'exacta', region: municipi, geom: `SRID=4326;POINT(${exact.lng} ${exact.lat})` }, { onConflict: 'name,country' }).select('id').single()
         if (loc?.id) { patch.location_id = loc.id; patch.location_model = `${env.models.alia}${cand.motiu === 'seu' ? ' · seu' : ''}`; done++; break }
       }

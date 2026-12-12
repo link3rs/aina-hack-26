@@ -6,7 +6,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { readFile } from 'node:fs/promises'
 import { db, env, userDb, userFromToken } from './db'
 import { explains, SCHEDULE_H, watchQuery } from './watches'
-import { deepen, gather, planQueries, relevant } from './research'
+import { deepen, gather, planQueries, standalone, excerpt, relevant } from './research'
 import { ainaReady, chatStream, decide, listModels, speak, transcribe, translate, type ChatMessage } from './aina'
 import { investigate, runEventTallafocs, type TfEvent } from './tallafocs'
 import { SourceBook, imageTone, extractUrls, fetchPage, keywords, describeImage, readImageText, visionReady, searchIndexed, searchNews, searchWiki, type Source } from './search'
@@ -135,6 +135,7 @@ No facis suposicions sobre què pot ser, no parlis de titulars que tractin d'un 
 const SIGHTING_FOUND_SYSTEM = `Ets l'Agent de Punt i Coma. L'usuari explica una cosa que ha vist ell mateix i vol saber què és. Entre les fonts n'hi ha que ho expliquen.
 Respon en català i en tres o quatre frases, parlant-li de tu («el que has vist»): comença en negreta dient què és el que ha vist segons les fonts i de quan és la notícia, dona els detalls que publiquen (lloc, hora, causa si es coneix) amb citacions [n], i no hi afegeixis res que les fonts no diguin.`
 const VERDICTS = ['Cap font en parla', 'Les fonts ho confirmen', 'Les fonts ho desmenteixen'] as const
+const UNLIKELY = 'Inversemblant'
 const VERDICT_OPTIONS = ['Les fonts no en diuen res', 'Sí, les fonts ho confirmen', 'No, les fonts donen una dada diferent o diuen el contrari']
 
 app.post('/api/agent', async (c) => {
@@ -206,9 +207,15 @@ app.post('/api/agent', async (c) => {
         return visible && !/^«?cap»?\.?$/i.test(visible) ? visible : described || t
       }
       const vague = message.length < 60
-      const claimText = inline.length && vague ? fromImage(inline[0].text).slice(0, 400) : message
+      // Una pregunta de seguiment es completa amb el que s'ha dit abans a la conversa
+      const asked = ainaReady() && history.length && message.length < 160 && !inline.length && !body.eventId ? await standalone(message, history) : message
+      const claimText = inline.length && vague ? fromImage(inline[0].text).slice(0, 400) : asked
+      if (asked !== message) subject = `${message}\n(Pregunta completa: ${asked})`
       // CatDecide: vol comprovar una afirmació, demana informació o parla amb l'assistent? I ho ha presenciat ella mateixa?
       const grounded = !!body.eventId || pages.length > 0 || inline.length > 0 || !!body.attachmentIds?.length
+      const wantsSearch = claimText.split(/\s+/).length >= 2 || !book.list.length
+      const planning = wantsSearch && ainaReady() ? planQueries(claimText) : null
+      planning?.catch(() => null)
       const [intent, witness] = !ainaReady() || body.eventId ? [null, null] : await Promise.all([
         decide(claimText.slice(0, 600), 'Què vol la persona?', INTENTS),
         body.tallafocs ? null : decide(claimText.slice(0, 600), 'La persona explica una cosa que ha presenciat ella mateixa fa poc (fum, foc, un accident, sirenes, una explosió, un tall, policia…) i vol saber què és?', ['Sí, ho ha presenciat ella mateixa', 'No, ho ha llegit o li ho han dit']),
@@ -217,15 +224,15 @@ app.post('/api/agent', async (c) => {
       const sighting = !chatty && witness?.choice.startsWith('Sí') === true && witness.p >= 0.7
       const rumor = sighting || (intent?.choice === INTENTS[0] && intent.p >= 0.55)
       let searched = ''
-      if (!chatty && (claimText.split(/\s+/).length >= 2 || !book.list.length)) {
+      if (!chatty && wantsSearch) {
         // ALIA escriu les cerques (català, castellà i noms propis); es busca a la premsa, a les notícies indexades i a la Viquipèdia
-        const plan = await planQueries(claimText)
+        const plan = await (planning ?? planQueries(claimText))
         searched = [...new Set([plan.ca, plan.es, plan.fact, plan.entity].filter(Boolean))].map((x) => `«${x}»`).join(', ')
         await send({ type: 'step', id: 'gather', label: `Cercant ${plan.names || plan.ca}`, status: 'running' })
         const found = await gather(plan, { recent: sighting })
         // CatDecide descarta els titulars que parlen d'una altra cosa; dels que queden se'n llegeix el text sencer
         await send({ type: 'step', id: 'gather', label: `Triant entre ${found.length} resultats`, status: 'running' })
-        const rel = ainaReady() ? await relevant(plan, found, 8) : found.slice(0, 6)
+        const rel = ainaReady() ? await relevant(plan, found, 10) : found.slice(0, 6)
         if (rel.some((x) => x.kind === 'web')) await send({ type: 'step', id: 'gather', label: 'Llegint els articles', status: 'running' })
         book.add(await deepen(rel, 5), onSource)
       }
@@ -243,11 +250,18 @@ app.post('/api/agent', async (c) => {
         unexplained = !explained
         if (unexplained) await send({ type: 'watch', text: claimText.slice(0, 500), hours: SCHEDULE_H })
       } else if (rumor && !body.tallafocs) {
-        const heads = book.list.filter((x) => x.kind !== 'document').slice(0, 6).map((x) => `- ${x.source}: ${x.title}${x.snippet && x.snippet !== x.title ? `. ${x.snippet.slice(0, x.kind === 'wiki' ? 420 : 260)}` : ''}`).join('\n')
+        const heads = book.list.filter((x) => x.kind !== 'document').slice(0, 6).map((x) => `- ${x.source}: ${x.title}${x.snippet && x.snippet !== x.title ? `. ${excerpt(x.snippet, claimText, x.kind === 'wiki' ? 420 : 320)}` : ''}`).join('\n')
         const press = book.list.some((x) => x.kind !== 'document')
         const v = heads && press ? await decide(`Avui és ${new Date().toISOString().slice(0, 10)}.\nAfirmació: ${claimText.slice(0, 300)}\nFonts trobades:\n${heads}`, 'Segons aquestes fonts, l\'afirmació és certa?', VERDICT_OPTIONS).then((r) => (r ? { choice: VERDICTS[VERDICT_OPTIONS.indexOf(r.choice)] ?? VERDICTS[0], p: r.p } : null)) : { choice: VERDICTS[0], p: 1 }
         // Només es mostra si CatDecide n'està prou segur
-        if (v && v.p >= 0.6) { stance = v.choice; await send({ type: 'stance', verdict: v.choice, p: v.p }) }
+        if (v && v.p >= 0.6) stance = v.choice
+        // Cap font en parla i la fitxa de l'entitat fa l'afirmació impossible (un cantautor que debuta de futbolista)
+        const card = book.list.find((x) => x.kind === 'wiki')
+        if (card && (!v || v.choice === VERDICTS[0])) {
+          const poss = await decide(`Avui és ${new Date().toISOString().slice(0, 10)}.\nFitxa: ${card.snippet.slice(0, 600)}\nAfirmació: ${claimText.slice(0, 300)}`, 'Segons la fitxa, és possible que això passi?', ['És possible', 'És impossible o absurd'])
+          if (poss && poss.choice.startsWith('És impossible') && poss.p >= 0.9) stance = UNLIKELY
+        }
+        if (stance) await send({ type: 'stance', verdict: stance, p: v?.p ?? null })
       }
 
       let content = ''
@@ -268,10 +282,10 @@ app.post('/api/agent', async (c) => {
         }).select('id').single()
         research = { tallafocsId: tf?.id ?? null, claims: r.claims, espurnes: r.espurnes }
       } else {
-        const fmt = (x: Source) => `[${x.n}] ${x.source}${x.published_at ? ` (${x.published_at.slice(0, 10)})` : ''} — ${x.title}${x.snippet && x.snippet !== x.title ? `: ${x.snippet.slice(0, x.kind === 'document' ? 1800 : 1300)}` : ''}`
+        const fmt = (x: Source) => `[${x.n}] ${x.source}${x.published_at ? ` (${x.published_at.slice(0, 10)})` : ''} — ${x.title}${x.snippet && x.snippet !== x.title ? `: ${x.kind === 'document' ? x.snippet.slice(0, 1800) : excerpt(x.snippet, claimText, 1300)}` : ''}`
         const system = chatty ? APP_SYSTEM : sighting ? (unexplained ? SIGHTING_SYSTEM : SIGHTING_FOUND_SYSTEM) : rumor ? RUMOR_SYSTEM : AGENT_SYSTEM
         const context = chatty ? subject
-          : `${subject}\n\nAvui és ${new Date().toISOString().slice(0, 10)}.${stance ? `\nVeredicte: ${stance === VERDICTS[0] ? 'cap font ho recull' : stance.toLowerCase()}.` : ''}${searched ? `\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): ${searched}.` : ''}\n\nFonts que parlen del tema:\n${book.list.slice(0, 6).map(fmt).join('\n\n') || '(cap: cap resultat de la cerca parla d\'això. No escriguis cap citació ni cap número entre claudàtors.)'}`
+          : `${subject}\n\nAvui és ${new Date().toISOString().slice(0, 10)}.${stance ? `\nVeredicte: ${stance === VERDICTS[0] ? 'cap font ho recull' : stance === UNLIKELY ? 'cap font ho recull i és inversemblant (digues-ho així a la primera frase i explica, amb les dades de la fitxa de la Viquipèdia, per què no encaixa amb qui és o què és; no facis frases òbvies ni iròniques)' : stance.toLowerCase()}.` : rumor && !sighting ? '\nVeredicte: no està clar. Explica què diuen exactament les fonts i no afirmis que ho confirmen ni que ho desmenteixen si no ho diuen de manera explícita; tingues en compte que una temporada 2014/15 acaba el 2015.' : ''}${searched ? `\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): ${searched}.` : ''}\n\nFonts que parlen del tema:\n${book.list.slice(0, 6).map(fmt).join('\n\n') || '(cap: cap resultat de la cerca parla d\'això. No escriguis cap citació ni cap número entre claudàtors.)'}`
         // Un exemple de contrast ben fet: detalls concrets, una citació per dada i res inventat
         const checkShot: ChatMessage[] = [
           { role: 'user', content: `Diuen que l'Ajuntament de Vic tancarà el mercat del dissabte per sempre.\n\nAvui és 2026-03-02.\nVeredicte: les fonts ho desmenteixen.\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): «Vic tancament mercat dissabte», «Vic cierre mercado sábado», «Vic mercat».\n\nFonts que parlen del tema:\n[1] El 9 Nou (2026-02-27) — El mercat de Vic es trasllada tres mesos per les obres de la plaça Major: L'Ajuntament ha anunciat que les parades es mouran al passeig de la Generalitat del 14 de març al 13 de juny mentre es renova el paviment. El regidor de Comerç ha dit que «el mercat no es toca» i que tornarà a la plaça quan acabin les obres.\n\n[2] Nació Digital (2026-02-28) — Els paradistes de Vic demanen garanties: L'associació de paradistes reclama per escrit la data de retorn i una rebaixa de la taxa durant el trasllat. L'Ajuntament estudia la rebaixa.` },
@@ -300,6 +314,8 @@ app.post('/api/agent', async (c) => {
         // Com a màxim dues citacions seguides, i cap línia que sigui només citacions
         content = content.replace(/((?:\s*\[\d+\]){2})(?:\s*\[\d+\])+/g, '$1').replace(/\n+(\s*\[\d+\]\s*)+(?=\n|$)/g, '').trim()
         if (!book.list.length) content = content.replace(/\s*\[\d+\]/g, '').trim()
+        // «la font [2]» → el nom del mitjà
+        content = content.replace(/\b([Ll])a font \[(\d+)\]/g, (all, l: string, n: string) => { const src = book.list.find((x) => x.n === Number(n)); return src ? `${src.source} [${n}]` : all })
       }
 
       // A la resposta només hi queden les fonts que realment cita

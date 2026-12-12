@@ -28,6 +28,7 @@ const TITLES: [string, string][] = [['Què has sentit', '?'], ['Amb què et puc 
 const VERDICT_TEXT: Record<string, { title: string; body: string; alert: boolean }> = {
   'Cap font en parla': { title: 'Cap font ho publica', body: 'No he trobat cap mitjà ni cap font oficial que ho digui. Té l’aparença d’un rumor o d’una notícia falsa.', alert: true },
   'Les fonts ho confirmen': { title: 'Les fonts ho recullen', body: 'Hi ha mitjans que ho publiquen. Obre les fonts per comprovar-ho.', alert: false },
+  Inversemblant: { title: 'Inversemblant', body: 'Cap font ho publica i no encaixa amb el que se sap de qui en parla. A sota t’explico per què.', alert: true },
   'Les fonts ho desmenteixen': { title: 'Les fonts ho desmenteixen', body: 'Les fonts donen una dada diferent. A sota tens la correcta.', alert: true },
 }
 

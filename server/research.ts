@@ -2,7 +2,7 @@
 // i a la Viquipèdia, es llegeix el text dels articles més propers i CatDecide descarta el que no ve al cas.
 import { env } from './db'
 import { chat, decide } from './aina'
-import { keywords, readArticle, resolveGoogleNews, searchIndexed, searchNews, wikiArticle, type Found } from './search'
+import { keywords, readArticle, resolveGoogleNews, searchIndexed, searchNews, searchWeb, wikiArticle, type Found } from './search'
 
 export type Plan = { ca: string; es: string; names: string; entity: string; fact: string }
 
@@ -37,6 +37,8 @@ export async function gather(plan: Plan, o: { recent?: boolean; wiki?: boolean }
     // La dada correcta: l'article de la Viquipèdia de l'entitat i una cerca sense la xifra del rumor
     o.wiki === false || !plan.entity ? [] : wikiArticle(plan.entity).then((w) => (w ? [w] : [])),
     plan.fact && norm(plan.fact) !== norm(plan.ca) ? searchNews(plan.fact + when, 'ca', 4) : [],
+    // Web general: pàgines oficials i de referència que la premsa no recull
+    o.recent ? [] : searchWeb(plan.fact || plan.ca, 4),
   ])
   const want = tokens(`${plan.ca} ${plan.es} ${plan.names} ${plan.fact}`)
   const seen = new Set<string>()
@@ -71,4 +73,40 @@ export async function deepen(found: Found[], n = 4): Promise<Found[]> {
       return text.length > 200 ? { ...f, url: a!.url, snippet: text.slice(0, 2200) } : f
     } catch { return f }
   }))
+}
+
+/** Una pregunta de seguiment («i quants anys té?») s'entén sola: ALIA hi posa el que falta a partir de la conversa. */
+export async function standalone(message: string, history: { role: string; content: string }[]): Promise<string> {
+  const last = history.slice(-4).map((m) => `${m.role === 'user' ? 'Usuari' : 'Agent'}: ${m.content.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')
+  const out = await chat([
+    { role: 'system', content: "Reescrius l'últim missatge d'una conversa perquè s'entengui sol, substituint pronoms i referències («ell», «això», «allà», «i quants…») pel nom concret que surt als missatges anteriors. No hi afegeixis res més ni responguis la pregunta. Si ja s'entén sol o canvia de tema, torna'l exactament igual. Respon només amb el missatge reescrit." },
+    { role: 'user', content: 'Conversa:\nUsuari: Qui és Pep Guardiola?\nAgent: Pep Guardiola és un entrenador de futbol català.\n\nÚltim missatge: i on entrena ara?' },
+    { role: 'assistant', content: 'On entrena ara Pep Guardiola?' },
+    { role: 'user', content: 'Conversa:\nUsuari: És veritat que apugen el preu del metro?\nAgent: Les fonts ho confirmen: la T-usual puja a partir del gener.\n\nÚltim missatge: Què ha passat avui a Ucraïna?' },
+    { role: 'assistant', content: 'Què ha passat avui a Ucraïna?' },
+    { role: 'user', content: `Conversa:\n${last}\n\nÚltim missatge: ${message.slice(0, 400)}` },
+  ], { model: env.models.alia, temperature: 0, maxTokens: 90 }).catch(() => '')
+  const clean = out.split('\n')[0].replace(/^["«“]|["»”]$/g, '').trim()
+  return clean.length >= 6 && clean.length < 420 ? clean : message
+}
+
+/** El tros d'un text que més té a veure amb una afirmació (no sempre és el començament). */
+export function excerpt(text: string, claim: string, max: number): string {
+  if (text.length <= max) return text
+  const want = tokens(claim)
+  const parts = text.split(/(?<=[.!?»”])\s+/)
+  let best = 0, bestScore = -1
+  for (let i = 0; i < parts.length; i++) {
+    let n = 0
+    for (const t of tokens(parts[i])) if (want.has(t)) n++
+    if (/\d/.test(parts[i]) && /\d/.test(claim)) n += 0.5
+    if (n > bestScore) { bestScore = n; best = i }
+  }
+  if (bestScore <= 0) return text.slice(0, max)
+  let out = parts[best], lo = best, hi = best
+  while (out.length < max && (lo > 0 || hi < parts.length - 1)) {
+    if (hi < parts.length - 1) out = `${out} ${parts[++hi]}`
+    if (out.length < max && lo > 0) out = `${parts[--lo]} ${out}`
+  }
+  return out.slice(0, max)
 }
