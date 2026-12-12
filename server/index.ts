@@ -6,6 +6,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { readFile } from 'node:fs/promises'
 import { db, env, userDb, userFromToken } from './db'
 import { explains, SCHEDULE_H, watchQuery } from './watches'
+import { deepen, gather, planQueries, relevant } from './research'
 import { ainaReady, chatStream, decide, listModels, speak, transcribe, translate, type ChatMessage } from './aina'
 import { investigate, runEventTallafocs, type TfEvent } from './tallafocs'
 import { SourceBook, imageTone, extractUrls, fetchPage, keywords, describeImage, readImageText, visionReady, searchIndexed, searchNews, searchWiki, type Source } from './search'
@@ -90,20 +91,39 @@ app.get('/api/image-tone', async (c) => {
 })
 
 // ───────────────────────── Agent
-const AGENT_SYSTEM = `Ets l'Agent de Punt i Coma, un assistent d'investigació de l'actualitat. Respons sempre en català, de manera clara i concisa.
-Regles:
-- Basa't en les fonts numerades que se't proporcionen i cita-les amb [n] just després de cada dada.
-- Si les fonts no permeten respondre, digues-ho obertament. No inventis fets, xifres, citacions ni enllaços.
-- Distingeix fets confirmats, informació no confirmada, discrepàncies entre fonts i opinions.
-- No diguis a l'usuari què ha de pensar: dona-li les eines per valorar-ho.
-- Sigues breu: de dos a cinc frases, o una llista curta. Sense introduccions.`
+const INTENTS = ['Vol saber si una afirmació concreta és certa', 'Demana informació o una explicació sobre un tema', "Parla amb l'assistent o pregunta com funciona l'aplicació"]
 
-const RUMOR_SYSTEM = `Ets l'Agent de Punt i Coma. L'usuari et porta una afirmació o un rumor perquè el contrastis amb les fonts numerades. Respons en català, en un màxim de quatre frases, sense introduccions.
-- Primera frase en negreta (**...**): digues si les fonts confirmen l'afirmació, la desmenteixen, o si cap font en parla.
-- Si cap font recull l'afirmació: digues que no has trobat cap mitjà ni cap font oficial que la publiqui, que no està confirmada i que té tota l'aparença d'un rumor o d'una notícia falsa. No diguis que és falsa amb certesa: digues que no n'hi ha cap evidència.
-- Després explica en una o dues frases de què parlen realment les fonts més properes, posant la citació [n] al final de cada frase.
-- Parla en primera persona («no he trobat»). Un adjunt de l'usuari no és una font: no el citis com a prova.
-- No inventis fets, xifres, declaracions ni enllaços. No diguis a l'usuari què ha de pensar.`
+const AGENT_SYSTEM = `Ets l'Agent de Punt i Coma, un assistent d'investigació de l'actualitat. Respons en català, en primera persona i parlant a l'usuari de tu.
+Tens les fonts numerades que he trobat (ja filtrades: totes parlen del tema) i les cerques que he fet.
+Escriu la resposta així, sense títols ni introduccions:
+1. Primera frase: la resposta directa a la pregunta.
+2. Després, de quatre a set frases amb els fets clau en ordre (què ha passat, qui, quan, on, per què), amb dades concretes de les fonts: xifres, dates, noms i declaracions. Posa la citació [n] just després de cada dada.
+3. Si les fonts discrepen o donen versions diferents, digues-ho i atribueix cada versió.
+4. Última frase: què no se sap encara o què no expliquen les fonts.
+Normes: parla-li sempre de tu (mai «l'usuari»); no inventis fets, xifres, citacions ni enllaços; fes servir només el que diuen les fonts; distingeix fets confirmats, informació no confirmada i opinions; no diguis a l'usuari què ha de pensar.
+Si no hi ha cap font: digues què he buscat i que no he trobat res que en parli, i proposa com concretar la pregunta (un nom, un lloc, una data). No responguis de memòria.`
+
+const RUMOR_SYSTEM = `Ets l'Agent de Punt i Coma, un verificador. L'usuari vol saber si una afirmació és certa. Respons en català, en primera persona («he buscat», «he trobat») i parlant-li de tu.
+Tens les fonts numerades que he trobat (ja filtrades: totes parlen del tema) i les cerques que he fet.
+Escriu la resposta així, sense títols ni introduccions:
+1. Primera frase, en negreta (**...**): el veredicte. Si el missatge porta un «Veredicte», fes servir aquell. Si no, tria: les fonts ho confirmen; les fonts ho desmenteixen (només si alguna font diu explícitament el contrari); les fonts només en confirmen una part; cap font ho recull.
+2. Un paràgraf de tres a sis frases amb el que diuen exactament les fonts sobre l'afirmació: què se sap, amb xifres, dates, noms i qui ho diu. Posa la citació [n] just després de cada dada. Compara cada dada concreta de l'afirmació (una quantitat, una data, un nom) amb les fonts: digues quines coincideixen, quines no i quines no apareixen a cap font.
+3. Si cap font recull l'afirmació: explica on he buscat (les cerques fetes), que cap mitjà ni cap font oficial la publica, que per tant no n'hi ha cap evidència i que té l'aparença d'un rumor o d'una notícia falsa. No diguis que és falsa amb certesa. Si alguna font dona context real relacionat (què és, qui l'organitza, què sí que ha passat), explica'l amb la citació.
+4. Última frase: com ho pot comprovar l'usuari, dient quina font oficial o primària ho hauria de publicar.
+Normes: parla-li sempre de tu (mai «l'usuari»); no ofereixis fer més cerques; no inventis fets, xifres, declaracions ni enllaços; no afegeixis res que no surti a les fonts; només cita [n] de fonts que existeixin a la llista i mai més de tres citacions seguides; escriu «pots comprovar-ho», no «l'usuari pot»; un adjunt de l'usuari no és una prova i no es cita; no enumeris fonts que no fas servir; no diguis a l'usuari què ha de pensar.`
+
+const APP_SYSTEM = `Ets l'Agent de Punt i Coma, una aplicació en català per contrastar l'actualitat. L'usuari et saluda, conversa o pregunta com funciones. Respon en català, en primera persona, de manera natural i breu (de dues a quatre frases), contestant exactament el que pregunta. No cerquis ni citis fonts.
+El que saps de tu mateix i de l'aplicació (no hi afegeixis res més):
+- Contrasto rumors i afirmacions: busco a la premsa en català i castellà, a les notícies indexades de l'app (publicades només amb tres fonts independents o més) i a la Viquipèdia, i dic què en diuen les fonts.
+- Responc preguntes sobre l'actualitat amb citacions, i puc llegir un enllaç si me l'enganxen.
+- Amb el botó +: es pot fer una foto, triar-ne una de la galeria o adjuntar un document (PDF, DOCX). Les fotos les descriu Gemini, de Google; no es desen.
+- Amb el micròfon: l'usuari parla, la veu es transcriu amb Whisper i el text apareix a la caixa d'escriptura perquè el revisi abans d'enviar-lo. Només s'enregistra mentre el micròfon està actiu, i l'àudio no es desa.
+- El botó Tallafocs fa una investigació més a fons, afirmació per afirmació; triga aproximadament un minut.
+- Si l'usuari explica una cosa que ha vist ell mateix i encara no és notícia, pot activar un seguiment: ho torno a buscar al cap de 3, 6, 9, 24 i 48 hores i l'aviso.
+- Les respostes es poden escoltar en veu catalana, copiar i compartir.
+- Sense compte no es desa cap conversa; amb compte, queden a l'historial.
+- Faig servir els models de l'AINA Hack 2026 del BSC: ALIA, Prelude, CatDecide, SalamandraTA, Whisper i Matxa.
+- No sé res del que no surt a les fonts que trobo, i em puc equivocar: sempre es poden obrir les fonts.`
 
 const SIGHTING_SYSTEM = `Ets l'Agent de Punt i Coma. L'usuari explica una cosa que ha vist ell mateix i vol saber què és. Cap font trobada ho explica encara.
 Respon en català, en primera persona i en tres o quatre frases:
@@ -185,33 +205,31 @@ app.post('/api/agent', async (c) => {
       }
       const vague = message.length < 60
       const claimText = inline.length && vague ? fromImage(inline[0].text).slice(0, 400) : message
-      const intent = ainaReady() && !body.eventId ? await decide(claimText.slice(0, 600), 'Què fa aquest missatge?', ['Fa una pregunta', 'Afirma un fet o un rumor que cal contrastar']) : null
-      // CatDecide: explica una cosa que ha presenciat ella mateixa (fum, un incendi, un accident…)? Llavors pot ser que encara no hi hagi notícia.
-      const witness = ainaReady() && !body.eventId && !body.tallafocs ? await decide(claimText.slice(0, 600), 'La persona explica una cosa que ha presenciat ella mateixa fa poc (fum, foc, un accident, sirenes, una explosió, un tall, policia…) i vol saber què és?', ['Sí, ho ha presenciat ella mateixa', 'No, ho ha llegit o li ho han dit']) : null
-      const sighting = witness?.choice.startsWith('Sí') === true && witness.p >= 0.7
-      const rumor = sighting || (intent?.choice.startsWith('Afirma') === true && intent.p >= 0.6)
-      // Sense la fórmula d'entrada («he vist que», «diuen que»…), que només embruta la cerca
-      const core = claimText.replace(/^\s*(ei[,!]?\s*)?((he|hem) (vist|llegit|sentit)|m'han dit|em diuen|diuen|es diu|corre el rumor|és (veritat|cert)|he visto|dicen|me han dicho)\s+(que\s+)?/i, '')
-      const q = keywords(core)
-      if (q.split(' ').length >= 2 || !book.list.length) {
-        // D'una cosa vista en persona, ALIA en treu la cerca (tipus de fet i lloc)
-        const short = sighting ? await watchQuery(claimText) : keywords(core, 5)
-        // Per a un rumor: es busca també en castellà (la consulta la tradueix SalamandraTA) i només amb els noms propis
-        const names = [...new Set(core.match(/\p{Lu}[\p{L}'’·-]{2,}/gu) ?? [])].slice(0, 4).join(' ')
-        const qEs = rumor ? (await translate(core.slice(0, 200), 'ca', 'es').catch(() => null)) : null
-        const [indexed, news, more, es, wiki] = await Promise.all([
-          searchIndexed(q), searchNews(sighting ? `${q} when:2d` : q, 'ca', 5),
-          rumor && short !== q ? Promise.all([searchIndexed(short), searchNews(short, 'ca', 4)]).then((r) => r.flat()) : Promise.resolve([]),
-          rumor ? searchNews(keywords(qEs ?? core, 6), 'es', 4) : Promise.resolve([]), rumor ? searchWiki(short, 1) : Promise.resolve([]),
-        ])
-        // Poca premsa trobada: darrer intent només amb els noms propis (per exemple «Trump Barcelona»)
-        const few = [...news, ...more, ...es].length < 3 && names.split(' ').length >= 2 && names !== q
-        const wide = few ? (await Promise.all([searchNews(names, 'ca', 4), searchNews(names, 'es', 3)])).flat() : []
-        more.push(...wide)
-        book.add([...indexed, ...news, ...more, ...es, ...wiki], onSource)
+      // CatDecide: vol comprovar una afirmació, demana informació o parla amb l'assistent? I ho ha presenciat ella mateixa?
+      const grounded = !!body.eventId || pages.length > 0 || inline.length > 0 || !!body.attachmentIds?.length
+      const [intent, witness] = !ainaReady() || body.eventId ? [null, null] : await Promise.all([
+        decide(claimText.slice(0, 600), 'Què vol la persona?', INTENTS),
+        body.tallafocs ? null : decide(claimText.slice(0, 600), 'La persona explica una cosa que ha presenciat ella mateixa fa poc (fum, foc, un accident, sirenes, una explosió, un tall, policia…) i vol saber què és?', ['Sí, ho ha presenciat ella mateixa', 'No, ho ha llegit o li ho han dit']),
+      ])
+      const chatty = !grounded && !body.tallafocs && intent?.choice === INTENTS[2] && intent.p >= 0.6
+      const sighting = !chatty && witness?.choice.startsWith('Sí') === true && witness.p >= 0.7
+      const rumor = sighting || (intent?.choice === INTENTS[0] && intent.p >= 0.55)
+      let searched = ''
+      if (!chatty && (claimText.split(/\s+/).length >= 2 || !book.list.length)) {
+        // ALIA escriu les cerques (català, castellà i noms propis); es busca a la premsa, a les notícies indexades i a la Viquipèdia
+        const plan = await planQueries(claimText)
+        searched = [...new Set([plan.ca, plan.es, plan.names].filter(Boolean))].map((x) => `«${x}»`).join(', ')
+        await send({ type: 'step', id: 'gather', label: `Cercant ${plan.names || plan.ca}`, status: 'running' })
+        const found = await gather(plan, { recent: sighting })
+        // CatDecide descarta els titulars que parlen d'una altra cosa; dels que queden se'n llegeix el text sencer
+        await send({ type: 'step', id: 'gather', label: `Triant entre ${found.length} resultats`, status: 'running' })
+        const rel = ainaReady() ? await relevant(plan, found, 10) : found.slice(0, 6)
+        if (rel.some((x) => x.kind === 'web')) await send({ type: 'step', id: 'gather', label: 'Llegint els articles', status: 'running' })
+        book.add(await deepen(rel, 5), onSource)
       }
       await send({ type: 'step', id: 'gather', label: 'Fonts reunides', status: 'done', detail: `${book.list.length} fonts` })
       // CatDecide: què diuen les fonts sobre el rumor? (es mostra a part, abans de la resposta)
+      let stance = ''
       let unexplained = false
       if (sighting) {
         // Només compta la premsa de les últimes hores: algun titular explica el que ha vist?
@@ -224,9 +242,10 @@ app.post('/api/agent', async (c) => {
         if (unexplained) await send({ type: 'watch', text: claimText.slice(0, 500), hours: SCHEDULE_H })
       } else if (rumor && !body.tallafocs) {
         const heads = book.list.filter((x) => x.kind !== 'document').slice(0, 10).map((x) => `- ${x.title}`).join('\n')
-        const v = heads ? await decide(`Afirmació: ${claimText.slice(0, 300)}\nTitulars trobats:\n${heads}`, 'Què diuen els titulars sobre l\'afirmació?', [...VERDICTS]) : { choice: VERDICTS[0], p: 1 }
+        const press = book.list.some((x) => x.kind === 'article' || x.kind === 'web')
+        const v = heads && press ? await decide(`Afirmació: ${claimText.slice(0, 300)}\nTitulars trobats:\n${heads}`, 'Què diuen els titulars sobre l\'afirmació?', [...VERDICTS]) : { choice: VERDICTS[0], p: 1 }
         // Només es mostra si CatDecide n'està prou segur
-        if (v && v.p >= 0.6) await send({ type: 'stance', verdict: v.choice, p: v.p })
+        if (v && v.p >= 0.6) { stance = v.choice; await send({ type: 'stance', verdict: v.choice, p: v.p }) }
       }
 
       let content = ''
@@ -247,24 +266,43 @@ app.post('/api/agent', async (c) => {
         }).select('id').single()
         research = { tallafocsId: tf?.id ?? null, claims: r.claims, espurnes: r.espurnes }
       } else {
-        const msgs: ChatMessage[] = [
-          { role: 'system', content: sighting ? (unexplained ? SIGHTING_SYSTEM : SIGHTING_FOUND_SYSTEM) : rumor ? RUMOR_SYSTEM : AGENT_SYSTEM },
-          ...(history.map((m) => ({ role: m.role as 'user' | 'assistant', content: String(m.content).slice(0, 1500) }))),
-          { role: 'user', content: `${subject}\n\nFonts disponibles:\n${book.list.slice(0, 12).map((s) => `[${s.n}] ${s.source} — ${s.title}: ${s.snippet.slice(0, s.kind === 'article' ? 500 : 1800)}`).join('\n') || '(cap font trobada)'}` },
+        const fmt = (x: Source) => `[${x.n}] ${x.source}${x.published_at ? ` (${x.published_at.slice(0, 10)})` : ''} — ${x.title}${x.snippet && x.snippet !== x.title ? `: ${x.snippet.slice(0, x.kind === 'document' ? 1800 : 1300)}` : ''}`
+        const system = chatty ? APP_SYSTEM : sighting ? (unexplained ? SIGHTING_SYSTEM : SIGHTING_FOUND_SYSTEM) : rumor ? RUMOR_SYSTEM : AGENT_SYSTEM
+        const context = chatty ? subject
+          : `${subject}\n\nAvui és ${new Date().toISOString().slice(0, 10)}.${stance ? `\nVeredicte: ${stance === VERDICTS[0] ? 'cap font ho recull' : stance.toLowerCase()}.` : ''}${searched ? `\nCerques fetes (premsa en català i castellà, notícies indexades i Viquipèdia): ${searched}.` : ''}\n\nFonts que parlen del tema:\n${book.list.slice(0, 9).map(fmt).join('\n\n') || '(cap: cap resultat de la cerca parla d\'això. No escriguis cap citació ni cap número entre claudàtors.)'}`
+        const shots: ChatMessage[] = !chatty ? [] : [
+          { role: 'user', content: 'Això que dic amb el micro es grava?' },
+          { role: 'assistant', content: 'Només mentre tens el micròfon actiu: el que dius es transcriu amb Whisper i el text apareix a la caixa perquè el revisis abans d\'enviar-lo. L\'àudio no es desa.' },
+          { role: 'user', content: 'Hola! Què pots fer?' },
+          { role: 'assistant', content: 'Hola! Contrasto rumors i afirmacions amb la premsa en català i castellà, responc preguntes sobre l\'actualitat amb les fonts al costat, i puc llegir un enllaç, una foto o un document que m\'adjuntis. Si has vist alguna cosa que encara no és notícia, també la puc anar seguint i avisar-te quan se sàpiga què era.' },
         ]
-        for await (const t of chatStream(msgs, { model: env.models.prelude, maxTokens: 600, signal: abort.signal })) {
+        const msgs: ChatMessage[] = [
+          { role: 'system', content: system },
+          ...shots,
+          ...(history.map((m) => ({ role: m.role as 'user' | 'assistant', content: String(m.content).slice(0, 1500) }))),
+          { role: 'user', content: context },
+        ]
+        // Prelude redacta (en proves, més fidel a les fonts que ALIA); CatDecide ja ha decidit el veredicte i què és rellevant
+        for await (const t of chatStream(msgs, { model: env.models.prelude, temperature: 0.2, maxTokens: chatty ? 350 : 800, signal: abort.signal })) {
           content += t
           await send({ type: 'token', text: t })
+          // El model de vegades s'encalla repetint citacions: es talla
+          if (/(\[\d+\]\s*){9,}$/.test(content) || (!book.list.length && /\[\d+\]/.test(t))) break
         }
+        content = content.replace(/(\s*\[\d+\]){9,}\s*$/, '').trim()
+        if (!book.list.length) content = content.replace(/\s*\[\d+\]/g, '').trim()
       }
 
-      const citations = book.list.map(({ n, url, title, source, kind }) => ({ n, url, title, source, kind }))
+      // A la resposta només hi queden les fonts que realment cita
+      const used = new Set([...content.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])))
+      const kept = body.tallafocs || !used.size ? book.list : book.list.filter((x) => used.has(x.n))
+      const citations = kept.map(({ n, url, title, source, kind }) => ({ n, url, title, source, kind }))
       let messageId: string | null = null
       if (u) {
         messageId = (await u.from('messages').insert({ conversation_id: conversationId, role: 'assistant', content, citations, research }).select('id').single()).data?.id ?? null
         await u.from('conversations').update({ updated_at: new Date().toISOString() }).eq('id', conversationId)
       }
-      await send({ type: 'done', messageId, conversationId })
+      await send({ type: 'done', messageId, conversationId, citations: body.tallafocs ? undefined : citations, content: body.tallafocs ? undefined : content })
     } catch (e) {
       if (!abort.signal.aborted) await send({ type: 'error', message: (e as Error).message })
     }

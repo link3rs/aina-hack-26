@@ -196,7 +196,7 @@ export default function Agent() {
     try {
       await stream('/api/agent', { conversationId, message, eventId: context?.eventId, tallafocs: mode, attachmentIds: ids, inline, history: past, regenerate }, (e) => {
         if (e.type === 'meta') setConversationId(e.conversationId)
-        else if (e.type === 'done') patchLast((m) => ({ ...m, id: e.messageId, streaming: false, citations: m.live?.sources ?? [], research: m.tallafocs && m.live ? { claims: m.live.claims, espurnes: m.live.espurnes } : null }))
+        else if (e.type === 'done') patchLast((m) => ({ ...m, id: e.messageId, streaming: false, content: typeof e.content === 'string' && e.content ? e.content : m.content, citations: e.citations?.length ? e.citations : m.live?.sources ?? [], research: m.tallafocs && m.live ? { claims: m.live.claims, espurnes: m.live.espurnes } : null }))
         else if (e.type === 'stance') patchLast((m) => ({ ...m, verdict: e.verdict }))
         else if (e.type === 'watch') patchLast((m) => ({ ...m, watch: { text: e.text, state: 'offer' } }))
         else if (e.type === 'error') patchLast((m) => ({ ...m, streaming: false, error: e.message }))
